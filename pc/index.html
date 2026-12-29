@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="baili" content="__CSRF__">
+<link rel="icon" href="/avatar.webp">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/dashboard.js"></script>
+<title>白璃 · 电脑端</title>
+</head>
+<body>
+<main>
+  <header>
+    <img class="avatar" src="/avatar.webp" width="80" height="80" alt="">
+    <div><h1>白璃</h1><p>Codex 手机助手</p></div>
+    <span id="status" role="status">正在连接</span>
+  </header>
+  <p id="notice" role="alert" hidden></p>
+  <div class="connect">
+    <section>
+      <h2 id="title">连接手机</h2>
+      <p class="host"><img src="/monitor.svg" alt=""><span id="name"></span></p>
+      <label for="network">电脑网络</label>
+      <select id="network" aria-label="选择网络"></select>
+      <p id="description"></p>
+      <div class="actions">
+        <button class="primary" id="new" disabled><img src="/qr-code.svg" alt=""><span>生成配对码</span></button>
+        <button id="copy" hidden><img src="/copy.svg" alt=""><span>复制配对码</span></button>
+        <button id="reconnect" hidden><img src="/refresh-cw.svg" alt="">重新连接</button>
+        <button id="revoke" hidden><img src="/unplug.svg" alt="">解除配对</button>
+      </div>
+      <textarea aria-label="配对信息" readonly hidden id="manual" rows="5"></textarea>
+    </section>
+    <div class="viewer">
+      <img hidden id="qr" alt="用白璃手机端扫描配对" width="265" height="265">
+      <img id="device" src="/smartphone.svg" alt="" width="66" height="66">
+      <span id="timer" aria-live="off"></span>
+    </div>
+  </div>
+  <footer>
+    <section><h3><img src="/folder-open.svg" alt="">工作区</h3>
+      <button title="打开工作区" id="open"></button>
+    </section>
+    <section><h3><img src="/monitor.svg" alt="">最近任务</h3>
+      <div class="row"><span id="task">暂无任务</span>
+        <button id="cancel" title="停止当前任务" aria-label="停止当前任务" hidden><img src="/square.svg" alt=""></button>
+      </div>
+    </section>
+  </footer>
+  <div class="actions"><button id="stop" title="停止服务并保留配对"><img src="/square.svg" alt="">停止电脑端</button></div>
+</main>
+</body>
+</html>

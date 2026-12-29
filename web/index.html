@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#f5f8ff">
+<title>白璃</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="profiles.css">
+<link rel="stylesheet" href="art.css">
+<link rel="stylesheet" href="attachments.css">
+<link rel="stylesheet" href="ledger.css">
+<script defer src="icons.js"></script>
+<script defer src="markdown-it.min.js"></script>
+<script defer src="client.js"></script>
+<script defer src="profiles.js"></script>
+<script defer src="drawing.js"></script>
+<script defer src="attachments.js"></script>
+<script defer src="capabilities.js"></script>
+<script defer src="pricing.js"></script>
+<script defer src="ledger.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<main id="shell">
+<header>
+<button class="tool" data-act="history" title="历史记录" data-icon="menu"></button>
+<nav aria-label="模式">
+<button data-act="chat"><span data-icon="message-circle"></span>聊天</button>
+<button data-act="work"><span data-icon="monitor"></span>工作</button>
+</nav>
+<button id="newThread" data-act="new"><span data-icon="plus"></span><span id="newLabel">新建对话</span></button>
+</header>
+<div id="contextLine" hidden></div>
+<section id="feed" aria-label="消息"></section>
+<footer>
+<div id="quick"></div>
+<div id="compose">
+<div id="attachment"></div>
+<div id="searchHint" hidden><span data-icon="globe"></span>联网搜索<button data-act="webSearch">本次关闭</button></div>
+<div id="artIntent" hidden>
+  <span data-icon="image-plus"></span><span id="artIntentLabel"></span>
+  <button data-act="textOnly">只发文字</button>
+</div>
+<textarea id="draft" aria-label="消息" rows="1" maxlength="24000" placeholder="和白璃说说话…"></textarea>
+<div class="actions">
+<button class="tool" id="attach" data-act="attach" data-icon="plus" title="添加照片或文件"></button>
+<button class="tool" id="webSearch" data-act="webSearch" data-icon="globe" title="联网搜索" aria-pressed="false"></button>
+<button id="draw" data-act="draw" title="画图"><span data-icon="image-plus"></span>画图</button>
+<button id="model" data-act="model"></button>
+<button class="tool" data-act="settings" data-icon="settings-2" title="设置"></button>
+<button class="tool" id="send" data-act="send" title="发送"></button>
+</div>
+</div>
+<button id="usageBar" data-act="ledger" title="白璃的小账本" hidden></button>
+</footer>
+</main>
+<div id="veil" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="notice" role="status" hidden></div>
+</body></html>

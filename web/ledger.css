@@ -1,0 +1,52 @@
+#usageBar{display:flex;min-height:40px;width:100%;padding:5px 0 0;margin-bottom:-5px;font-variant-numeric:tabular-nums}
+.usageLine{display:flex;align-items:center;gap:0;max-width:100%;padding:6px 7px 6px 10px;border-radius:24px;color:#565673;background:linear-gradient(105deg,#e8f3ff,#eeebff);font-size:12px;line-height:16px}
+.usageLine>span{display:flex;align-items:center;justify-content:center;gap:3px;white-space:nowrap}
+.usageLine>span+span{border-left:1px solid #dfacad;padding-left:8px;margin-left:8px}
+.usageLine b{color:var(--ink);font-weight:650}
+.usageLine{flex-wrap:wrap;justify-content:center;row-gap:4px}
+.usageLine>span{max-width:100%}
+.usageLine b{overflow:hidden;text-overflow:ellipsis}
+.usageLine em{display:none;font-style:normal}
+.usageLine svg{width:14px;height:14px;color:var(--accent)}
+.usageLine i{width:12px;height:12px;background:conic-gradient(#5496cc var(--fill),#b1cce855 0);border-radius:50%;-webkit-mask:radial-gradient(transparent 42%,#000 44%)}
+@media(min-width:455px){.usageLine em{display:inline;margin-left:-3px}.usageLine{font-size:13px}}
+@media(max-width:389px){.usageLine>span+span{margin-left:5px;padding-left:5px}.usageLine{padding-inline:7px}.usageLine i,.usageLine svg{display:none}}
+@media(max-width:355px){.usageLine{font-size:11px}.usageLine>span+span{margin-left:3px;padding-left:3px}}
+@media(max-height:520px){#usageBar{min-height:32px;padding-top:2px}.usageLine{padding-block:3px}}
+.ledger,.rates{font-variant-numeric:tabular-nums}
+.billTabs{display:flex;border-radius:26px;padding:4px;background:var(--wash);margin-bottom:18px}
+.billTabs button{flex:1;min-height:36px;font-size:14px;color:var(--sub);border-radius:22px}
+.billTabs [aria-pressed=true]{background:var(--paper);color:var(--accent);font-weight:650;box-shadow:0 2px 5px #4b46731a}
+.billCosts{display:flex;gap:10px 18px;flex-wrap:wrap;align-items:end;padding-bottom:13px}
+.billCosts>div,.billStats dt,.billContext dt{font-size:13px;color:var(--sub)}
+.billCosts strong{display:block;font-size:22px;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
+.billCosts small{margin-left:auto;padding-bottom:4px}
+.billStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px 9px;padding:14px 0 10px;margin:0;border-top:1px solid var(--edge)}
+.billStats dd,.billContext dd{margin:0;font-size:16px;font-weight:600}
+.billContext{margin:2px 0 5px}
+.billContext>div{display:flex;gap:12px;align-items:center}
+.billContext dd{font-size:14px}
+.ledger>.row{border-top:1px solid var(--edge);margin-top:12px}
+.billAccount{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 0;border-bottom:1px solid var(--edge);font-size:14px}
+.billAccount b{font-weight:550}
+.billAccount small{display:block;margin-top:3px}
+.billAccount button,#billMore,.rateBack{color:var(--accent);font-size:14px;flex:none;padding:0 4px}
+.billAccount svg,#billMore svg,.rateBack svg{width:16px;height:16px}
+.billHeading{font-size:16px;font-weight:600;padding:18px 0 4px}
+.billHeading small{margin-left:4px}
+#billList{list-style:none;margin:0;padding:0}
+#billList li{padding:12px 0;border-bottom:1px solid var(--edge);font-size:14px}
+#billList li>div{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap}
+#billList strong{margin-left:auto;color:var(--accent);font-weight:600}
+#billList span,#billList small{display:block;color:var(--sub);margin-top:3px}
+#billList .billFrom{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+#billMore,.rateBack{width:100%;margin-top:8px}
+.billEmpty{padding:20px 0 14px;text-align:center}
+.billEmpty svg{margin:0 auto 6px;width:28px;height:28px;color:var(--accent)}
+.billEmpty small{display:block;margin-top:4px}
+.rateUnit{font-size:14px;font-weight:600;margin-top:20px}
+.rateTokens,.ratePair{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ratePair{grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0 0}
+.rateTokens label,.ratePair label{min-width:0}
+.rates input{padding-inline:9px}
+@media(prefers-color-scheme:dark){.usageLine{background:linear-gradient(105deg,#26374d,#393454);color:var(--sub)}.usageLine>span+span{border-color:#9c787c}}

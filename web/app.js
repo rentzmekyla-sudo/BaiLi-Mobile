@@ -1,0 +1,547 @@
+'use strict';
+const $=s=>document.querySelector(s);
+const feed=$('#feed'), draft=$('#draft'), veil=$('#veil'), sheet=$('#sheet');
+let info={hasKey:false,pc:null}, current, modal='', noticeTimer, sending=false;
+const active=new Map(), cache=new Map(), drafts=new Map();
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const md=window.markdownit({html:false,breaks:true,linkify:false}).disable(['image','link','autolink']);
+function icon(k){
+  const shapes=iconNodes[k]||[];
+  return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">'+shapes.map(([tag,attr])=>'<'+tag+' '+Object.entries(attr).map(([k,v])=>k+'="'+esc(v)+'"').join(' ')+'/>').join('')+'</svg>';
+}
+document.querySelectorAll('[data-icon]').forEach(el=>{
+  el.innerHTML=icon(el.dataset.icon);
+  if(el.title)el.setAttribute('aria-label',el.title);
+});
+const tool=(action,symbol,title,data='')=>`<button class="tool" data-act="${action}" title="${title}" aria-label="${title}" ${data}>${icon(symbol)}</button>`;
+const row=(action,symbol,label,value='')=>`<button class="row" data-act="${action}">${icon(symbol)}<b>${label}</b><small>${esc(value)}</small>${icon('chevron-right')}</button>`;
+const cta=(action,symbol,label)=>`<button class="primary" data-act="${action}">${icon(symbol)}${label}</button>`;
+function toast(text){
+  clearTimeout(noticeTimer); $('#notice').textContent=text; $('#notice').hidden=false;
+  noticeTimer=setTimeout(()=>$('#notice').hidden=true,3200);
+}
+function warn(e){ if(e.message!=='已取消')toast(e.message||String(e)); }
+const isChat=()=>current.mode==='chat';
+function blank(mode,roleId){
+  const t={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),mode,messages:[],updated:Date.now(),title:''};
+  if(mode==='chat'){
+    const p=profileById(roleId||pref.defaultPersona);
+    t.personaId=p.id;
+    t.shared=p.shareNew;
+  }
+  return t;
+}
+function persist(t){
+  t.updated=Date.now();
+  return dbOp('put',t).catch(warn);
+}
+const last=t=>t.messages[t.messages.length-1];
+function photo(d,cls='photo'){
+  return d&&/^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(d)?`<img class="${cls}" src="${d}" alt="图片" data-act="zoom">`:'';
+}
+function greeting(){
+  const chat=isChat(),ready=chat?info.hasKey:info.pc;
+  const h=new Date().getHours();
+  const hello=h<5?'还没睡呀':h<11?'早上好呀':h<14?'中午好呀':h<18?'下午好呀':'晚上好呀';
+  return `<div class="welcome"><div class="mascot">
+    <span class="shine a">✦</span><span class="shine b">✧</span><span class="shine c">✦</span>
+    <img src="${chat?'baili':'study'}.webp" alt="白璃"></div>
+    <h1>${chat?hello+'，我在呢':'白璃工作台'}</h1>
+    <p>${chat?'今天想和'+esc(profileFor(current).name)+'聊点什么？':ready?esc(info.pc.name):'把电脑连上，一起做点什么吧。'}</p>
+    ${!ready?cta(chat?'api':'pair',chat?'key-round':'qr-code',chat?'设置聊天 API':'配对电脑'):chat?'':row('pair','monitor-check','已配对','管理电脑')}
+    </div>`;
+}
+function msgHTML(m,i,t){
+  const own=m.role==='user', busy=m.state==='running', err=m.error;
+  let body=own?`<div class="bubble">${esc(m.text)}</div>`:`<div class="prose">${md.render(m.text)}</div>`;
+  if(m.progress&&m.progress.length)body=`<details class="progress" ${busy?'open':''}><summary>${busy?'正在处理':'任务进度'} · ${m.progress.length}</summary><ol>${m.progress.slice(-8).map(x=>'<li>'+esc(x)+'</li>').join('')}</ol></details>`+body;
+  const files=(m.files||[]).map((f,j)=>`<button class="file" data-act="download" data-i="${i}" data-j="${j}">${icon('file-text')}<span>${esc(f.name)}<small>${Math.max(1,Math.round(f.size/1024))} KB</small></span>${icon('download')}</button>`).join('');
+  const canRetry=!own&&!m.drawing&&i===t.messages.length-1&&!busy&&m.state!=='done';
+  const hasPrompt=t.mode==='chat'&&!own&&m.state==='done'&&!m.drawing
+    &&/(?:画图|绘画|生图|插画|画风|提示词|绘图|图像生成|立绘|构图)/.test(m.text)
+    &&/<(?:blockquote|pre)>/.test(body);
+  if(!own&&m.drawing)body=drawingHTML(m,i);
+  return `<article class="${own?'mine':'theirs'}" data-index="${i}">
+    ${own?'':`<div class="by"><img src="${profilePic(t)}" alt="">${esc(m.speaker||profileFor(t).name)} <time>${new Date(m.time).toTimeString().slice(0,5)}</time></div>`}
+    ${messageAttachments(m,i)}${body}${files}${searchResult(m,i)}
+    ${busy&&!m.text?`<div class="pulse">${icon('loader-circle')}${m.drawing?'正在画图':m.search?'正在联网查证':m.job?'电脑正在处理':'正在思考'}…</div>`:''}
+    ${err?`<p class="error">${esc(err)}</p>`:''}
+    ${!own&&!busy?`<div class="msg-tools">${m.text?tool('copy','copy','复制',`data-i="${i}"`):''}
+      ${hasPrompt?`<button class="quoteArt" data-act="quoteArt">${icon('image-plus')}用这段画图</button>`:''}
+      ${canRetry?`<button data-act="retry">${icon('refresh-cw')}${m.state==='offline'?'恢复进度':'重试'}</button>`:''}</div>`:''}
+  </article>`;
+}
+function paint(t=current,full=false,force=false){
+  if(t!==current)return;
+  const down=force||feed.scrollHeight-feed.scrollTop-feed.clientHeight<95;
+  const n=t.messages.length;
+  feed.classList.toggle('empty',!n);
+  if(!n)feed.innerHTML=greeting();
+  else if(full||!feed.querySelector('article'))feed.innerHTML=t.messages.map((m,i)=>msgHTML(m,i,t)).join('');
+  else{
+    while(feed.children.length>n-1)feed.lastElementChild.remove();
+    for(let i=feed.children.length;i<n;i++)feed.insertAdjacentHTML('beforeend',msgHTML(t.messages[i],i,t));
+  }
+  $('#quick').hidden=!!n;
+  if(down)feed.scrollTop=feed.scrollHeight;
+  updateControls();
+}
+function updateControls(){
+  const busy=active.has(current.id), go=$('#send');
+  const search=wantsSearch(current,draft.value.trim());
+  $('#webSearch').hidden=!isChat();
+  $('#webSearch').setAttribute('aria-pressed',String(search));
+  $('#searchHint').hidden=!search||busy;
+  const draw=!busy&&!search&&chatDrawing(current,draft.value.trim());
+  $('#artIntent').hidden=!draw;
+  if(draw)$('#artIntentLabel').textContent='生成一张 · '+artStyles[pref.artStyle.preset][0];
+  go.innerHTML=icon(busy?'square':draw?'image-plus':'arrow-up');
+  go.title=busy?'停止':draw?'生成一张':'发送'; go.setAttribute('aria-label',go.title);
+  go.disabled=!busy&&(loadingAttachment.has(current)||(!draft.value.trim()&&!hasAttachments(current)));
+  $('#draw').hidden=!isChat()||hasAttachments(current)||loadingAttachment.has(current);
+}
+function controls(){
+  showContext();
+  ledgerBar(current);
+  $('#newLabel').textContent=isChat()?'新建对话':'新建任务';
+  $('#draw').hidden=!isChat();
+  for(const mode of ['chat','work'])$('nav [data-act='+mode+']').setAttribute('aria-pressed',current.mode===mode);
+  const label=isChat()?pref.model:info.pc?info.pc.name:'连接电脑';
+  $('#model').innerHTML=icon(isChat()?'sparkles':'monitor')+'<span>'+esc(label)+'</span>'+icon('chevron-down');
+  draft.placeholder=isChat()?'和'+profileFor(current).name+'说说话…':'让白璃在电脑上做点什么…';
+  draft.maxLength=isChat()?24000:10000;
+  $('#quick').innerHTML=isChat()?`<button data-act="memory">${icon('book-heart')}记忆本</button><button data-act="history">${icon('clock-3')}聊天记录</button>`:`<button data-act="pair">${icon('monitor-smartphone')}我的电脑</button><button data-act="history">${icon('clock-3')}任务记录</button>`;
+  syncDraft();
+}
+function syncDraft(){
+  draft.style.height='auto'; draft.style.height=draft.scrollHeight+'px';
+  renderAttachments();
+  updateControls();
+}
+
+async function switchTo(mode,id,reset=false,roleId){
+  if(current) drafts.set(current.id,draft.value);
+  const target=id||pref[mode];
+  let t=reset?null:cache.get(target);
+  if(!t&&target&&!reset)t=await dbOp('get',target);
+  const thread=t||blank(mode,roleId||(!reset&&mode==='chat'&&pref.lastPersona));
+  if(thread.mode==='chat'){
+    if(!thread.personaId)thread.personaId='baili';
+    pref.lastPersona=thread.personaId;
+  }
+  current=thread; cache.set(current.id,current);
+  pref.mode=mode;pref[mode]=current.id; remember();
+  draft.value=drafts.get(current.id)||'';
+  closeSheet(); controls();
+  const end=last(current);
+  if(end&&end.state==='running'&&!active.has(current.id)){
+    if((current.mode==='work'&&end.job&&info.pc)||(current.mode==='chat'&&end.task))run(current,end,true);
+    else {end.state='error'; end.error='上次回复中断了。'; persist(current);}
+  }
+  paint(current,true,true);
+}
+const delay=ms=>new Promise(ok=>setTimeout(ok,ms));
+async function poll(t,m,op){
+  let attempts=0;
+  while(!op.stopped){
+    let job;
+    try{job=await computer('/jobs/'+m.job);}
+    catch(error){
+      if(++attempts>=3)throw error;
+      m.error='连接中断，正在重新连接…';paint(t);await delay(2200*attempts);continue;
+    }
+    if(op.stopped)return;
+    attempts=0;m.error='';
+    m.progress=job.progress||[];m.text=job.text||'';
+    m.files=job.files||[];
+    if(job.status!=='running'){
+      m.state=job.status==='done'?'done':'error';
+      m.error=job.error||(job.status==='cancelled'?'任务已停止。':'');
+      return;
+    }
+    paint(t);
+    await delay(1800);
+  }
+}
+function acknowledge(task){
+  if(task)call('ackTask',{key:task.key}).catch(()=>{});
+}
+async function phase(t,m,op,method,params,delta){
+  const old=m.task;
+  if(old?.method===method){
+    const watch=call('watchTask',{key:old.key},delta);
+    op.id=watch.id;
+    return watch;
+  }
+  const key=t.id+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+  m.task={key,method,model:params.body?.model||params.model,time:Date.now()};
+  // Commit the new stage before starting a billable request. A restore only reattaches.
+  t.updated=Date.now();
+  await dbOp('put',t);
+  acknowledge(old);
+  if(op.stopped)throw Error('已取消');
+  const request=call(method,params,delta,key);
+  op.id=request.id;
+  return request;
+}
+async function run(t,m,resume=false){
+  if(active.has(t.id))return;
+  const op={};active.set(t.id,op);
+  if(t.mode==='chat')m.speaker=profileFor(t).name;
+  m.state='running';m.error='';paint(t,false,true);
+  try{
+    if(!m.drawing&&t.mode==='chat'){
+      const cfg=pref.drawing,style=styleText();
+      if(m.lookupQuery&&m.task?.method!=='chat'){
+        const found=await phase(t,m,op,'webLookup',{query:m.lookupQuery});
+        if(op.stopped)return;
+        acceptSearch(m,found);
+        if(!m.sources.length)throw Error('必应没有返回可用来源，请换个搜索词再试。');
+        paint(t);
+      }
+      const result=await phase(t,m,op,'chat',m.task?.method==='chat'?null:chatBody(t),chunk=>{
+        if(op.stopped||m.requestPicture)return;
+        m.text+=chunk;
+        if(!op.frame)op.frame=setTimeout(()=>{op.frame=null;if(active.get(t.id)===op)paint(t);},75);
+      });
+      recordUse(t,m.task,result.usage);
+      if(op.stopped)return;
+      if(m.search&&!m.lookupQuery)acceptSearch(m,result);
+      if(!m.allowDrawing||!result.drawPrompt){
+        m.text=result.text;m.state='done';return;
+      }
+      if(pref.drawing!==cfg||pref.chatDraw===false||!canDraw())throw Error('生图设置已变更，请检查后重试。');
+      m.drawing=drawingRequest(t,result.drawPrompt,cfg,style,cfg);
+      if(!imageOnly(t.messages[t.messages.length-2].text))
+        m.pendingCaption=(result.drawCaption||'').trim()||(result.text||'').trim();
+      m.text='';
+      t.messages[t.messages.length-2].drawing=true;
+      paint(t);
+    }
+    if(m.drawing){
+      const result=await phase(t,m,op,'generate',m.drawing);
+      recordUse(t,m.task,result.usage);
+      if(!isDrawingFile(result.file))throw Error('未收到可用的图片。');
+      if(op.stopped)await call('deleteGenerated',{file:result.file});
+      else {m.file=result.file;m.text=m.pendingCaption||'';m.state='done';}
+    }else{
+      if(!resume){
+        const result=await computer('/jobs','POST',workBody(t));
+        m.job=result.id; m.pc=info.pc.url;
+        await persist(t);
+      }
+      if(op.stopRequested)await stop(t);
+      if(!op.stopped)await poll(t,m,op);
+    }
+  }catch(e){
+    if(!op.stopped){
+      m.error=e.message;
+      if(m.lookupQuery&&m.sources?.length)m.error='已获取网页来源，但整理回答失败。'+m.error;
+      else if(m.search&&!m.lookupQuery&&/400|404|422|不支持|接口格式/.test(m.error))
+        m.error+=' 本次未核实，请确认该模型及接口支持联网搜索。';
+      m.state=m.job?'offline':'error';
+    }
+  }finally{
+    if(op.stopped&&!m.error){m.state='error';m.error='已停止。';}
+    const completed=m.task;
+    delete m.task;delete m.pendingCaption;
+    try{
+      t.updated=Date.now();await dbOp('put',t);
+      acknowledge(completed);
+    }catch(e){warn(e);}
+    if(active.get(t.id)===op)active.delete(t.id);
+    if(t.mode==='chat')refreshLedger(t);
+    paint(t);
+  }
+}
+async function stop(t){
+  const op=active.get(t.id),m=last(t);
+  if(!op||op.stopped)return;
+  if(t.mode==='chat'){
+    op.stopped=true;
+    if(m.task)await call('cancel',{id:op.id,key:m.task.key});
+  }else{
+    if(!m.job){op.stopRequested=true;toast('收到任务编号后会停止');return;}
+    const job=await computer('/jobs/'+m.job,'DELETE');
+    if(job.status==='done')return;
+    op.stopped=true;
+    m.state='error';m.error='任务已停止。';
+    await persist(t);paint(t);
+  }
+}
+async function send(retry=false,query=''){
+  const t=current,prev=last(t),text=draft.value.trim()||query;
+  if(active.has(t.id))return stop(t);
+  if(sending||loadingAttachment.has(t)||(!retry&&!text&&!hasAttachments(t)))return;
+  const search=!!query||(retry?!!prev?.search:wantsSearch(t,text));
+  if(search&&!retry&&!query&&pref.lookupMode==='bing')return bingSheet();
+  const intent=!retry&&!search&&chatDrawing(t,text);
+  if(intent){
+    if(!canDraw())return artConfig();
+    if(!info.hasKey||imageOnly(text)||typeof intent==='string'){
+      searchOverride.delete(t);
+      return submitDrawing(typeof intent==='string'?intent:text,pref.drawing,styleText(),true);
+    }
+  }
+  if(isChat()&&!info.hasKey)return openAPI();
+  if(!isChat()&&!info.pc)return pairSheet();
+  if(!isChat()&&prev&&prev.state==='offline'){
+    if(!retry){toast('请先恢复任务进度，或新建任务');return;}
+    return run(t,prev,true);
+  }
+  const m={role:'assistant',time:Date.now(),text:'',state:'running',search};
+  if(query||retry&&prev?.lookupQuery)m.lookupQuery=query||prev.lookupQuery;
+  if(retry){
+    if(!prev||prev.role!=='assistant'||prev.state==='done'&&!query)return;
+    if(prev.state==='done')t.messages.push({role:'user',text:'用必应核实：'+query,time:Date.now()});
+    else t.messages.pop();
+  }else{
+    const attachments=attachmentDraft(t);
+    t.messages.push({role:'user',time:Date.now(),text,attachments,textOnly:textOnly.has(t)});
+    if(!t.title)t.title=text.slice(0,40)||attachments[0]?.name||'图片';
+    unsent.delete(t);textOnly.delete(t);searchOverride.delete(t);draft.value='';syncDraft();
+  }
+  m.allowDrawing=!search&&allowArtTool(t,last(t));
+  m.requestPicture=m.allowDrawing&&(retry?!!prev?.requestPicture:!!intent);
+  t.messages.push(m);
+  if(t.mode==='work'){
+    sending=true;
+    try{await persist(t);}
+    finally{sending=false;}
+  }
+  paint(t,true,true);
+  return run(t,m);
+}
+function closeSheet(){modal='';veil.hidden=true;sheet.replaceChildren();sheet.className='';sheet.oninput=null;}
+function open(kind,title,content){
+  modal=kind;
+  veil.hidden=false;
+  sheet.className=kind;
+  sheet.innerHTML=`<div class="heading"><h2>${title}</h2>${tool('close','x','关闭')}</div>${content}`;
+  sheet.scrollTop=0;
+}
+async function history(){
+  const mode=current.mode;
+  const all=(await dbOp('getAll')).filter(t=>t.mode===mode).sort((a,b)=>b.updated-a.updated);
+  open('history',mode==='chat'?'聊天记录':'任务记录',`<button class="historyNew" data-act="new">${icon('plus')}${mode==='chat'?'新建对话':'新建任务'}</button>
+    <label class="filter">${icon('search')}<input id="query" placeholder="搜索记录" type="search"></label>
+    <div class="records"></div>
+    <div class="history-bottom">${mode==='chat'?row('memory','book-heart','记忆本'):''}${row('settings','settings','设置')}</div>`);
+  const renderList=()=>{
+    const q=$('#query').value.trim().toLowerCase();
+    $('.records').innerHTML=all.filter(t=>!q||(mode==='chat'&&profileFor(t).name.toLowerCase().includes(q))||t.search.toLowerCase().includes(q)).map(t=>
+      `<div class="record"><button data-act="select" data-id="${t.id}"><b>${esc(t.title||'新对话')}</b><small>${mode==='chat'?esc(profileFor(t).name)+' · '+(t.shared===false?'仅此对话':'共享')+' · ':''}${esc(new Date(t.updated).toLocaleString('zh-CN'))}${active.has(t.id)?' · 进行中':''}</small></button>${tool('delete','trash','删除',`data-id="${t.id}"`)}</div>`
+    ).join('')||`<div class="none"><img src="listen.webp" alt=""><p>${q?'没找到相关记录':'还没有记录'}</p></div>`;
+  };
+  $('#query').oninput=renderList;renderList();
+}
+function settings(){
+  open('settings','设置',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.5.0</small></div>
+    ${row('ledger','notebook','白璃的小账本','用量与费用')}
+    ${row('capabilities','settings-2','底层设定',pref.chatDraw===false?'自主画图已关闭':'自主画图已开启')}
+    ${row('personas','message-circle-heart','聊天人设',isChat()?profileFor(current).name:profileById(pref.defaultPersona).name)}
+    ${isChat()?row('memory','book-heart','记忆本',current.shared===false?'仅此对话':'同人设共享'):''}
+    ${row('api','key-round','聊天 API',info.hasKey?'已设置':'未设置')}
+    ${row('modelChat','sparkles','模型与推理',pref.model)}
+    ${row('artConfig','image-plus','生图设置',pref.drawing.model)}
+    ${row('pair','monitor','工作电脑',info.pc?info.pc.name:'未配对')}
+    ${row('history','clock-3',isChat()?'聊天记录':'任务记录')}
+    ${row('about','book-heart','关于白璃','免责声明')}`);
+}
+
+function aboutBaili(){
+  open('about','关于白璃',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.5.0</small></div>
+    <h3>免责声明</h3>
+    <p>白璃是一款独立开发的「风味 ChatGPT」安卓客户端，界面与交互设计参考了 ChatGPT。白璃并非 OpenAI 官方产品，与 OpenAI 没有隶属、合作或授权关系。</p>
+    <p>没有 ChatGPT 订阅也可以使用白璃。你可以自由选择兼容的 API 服务商，填写自己的接口地址、API Key 和模型名称。</p>
+    <p>白璃不提供免费额度。请求会发送给你选择的服务商，实际费用和数据处理规则以该服务商为准。ChatGPT 订阅与 API 计费相互独立。</p>
+    ${row('api','key-round','聊天 API')}`);
+}
+
+function modelFields(){
+  const options=[['','跟随服务商'],['low','Low'],['medium','Medium'],['high','High'],['xhigh','Extra High'],['ultra','Ultra']];
+  return `<label>模型名称<input id="name" type="text" spellcheck="false" maxlength="128" value="${esc(pref.model)}"></label>
+  <label>推理档位<select id="effort">${options.map(([k,n])=>`<option value="${k}" ${pref.effort===k?'selected':''}>${n}</option>`).join('')}</select></label>`;
+}
+function openAPI(){
+  open('api','聊天 API',`<label>接口地址<input type="url" id="url" value="${esc(info.base||baseURL)}" autocapitalize="none" autocomplete="off" spellcheck="false"></label>
+    <label>API 密钥<input id="key" type="password" autocomplete="off" placeholder="${info.hasKey?'已加密保存，留空沿用':'填写这个接口的密钥'}"></label>
+    <label>接口类型<select id="endpoint"><option value="responses">Responses</option><option value="chat/completions" ${pref.endpoint!=='responses'?'selected':''}>Chat Completions</option></select></label>
+    ${modelFields()}
+    <label class="check"><input id="stream" type="checkbox" ${pref.stream?'checked':''}>逐字显示回复</label>
+    ${cta('saveApi','check','保存设置')}
+    ${info.hasKey?'<button class="danger" data-act="clear">移除密钥</button>':''}`);
+}
+async function saveSettings(api){
+  const model=$('#name').value.trim(), effort=$('#effort').value;
+  if(!model)return toast('请填写模型名称');
+  if(api){
+    const base=$('#url').value.trim().replace(/\/+$/,'').replace(/\/(?:responses|chat\/completions)$/,'');
+    const key=$('#key').value.trim(),endpoint=$('#endpoint').value,stream=$('#stream').checked;
+    if(!key&&!info.hasKey)return toast('请填写 API 密钥');
+    info=await call('saveApi',{base,key});
+    Object.assign(pref,{endpoint,stream});
+  }
+  Object.assign(pref,{model,effort});remember();closeSheet();controls();paint();toast('已保存');
+}
+async function pairSheet(){
+  const pc=info.pc;
+  if(pc){
+    open('pair','工作电脑',`<div class="pcname">${icon('monitor-check')}<b>${esc(pc.name)}</b></div>
+     <p>${esc(pc.workspace)}</p><p id="status">正在检查连接…</p>
+     ${row('pair','refresh-cw','刷新状态')}<button class="danger" data-act="unpair">解除本机配对</button>`);
+    try{
+      const s=await computer('/status');
+      if($('#status'))$('#status').textContent=s.running?'已连接 · 正在执行任务':'已连接 · 空闲';
+    }catch(e){if($('#status'))$('#status').textContent=e.message;}
+    return;
+  }
+  open('pair','配对电脑',`<p>连接到电脑所在的局域网，扫描白璃电脑端的配对码。</p>
+    ${cta('scan','scan-line','扫一扫')}
+    ${row('scanAlbum','image','从相册识别')}
+    <p id="pairError" role="alert" hidden></p>
+    <details><summary>粘贴配对信息</summary><textarea id="paircode" rows="3" autocomplete="off" spellcheck="false" placeholder="粘贴电脑端复制的完整配对信息"></textarea>${cta('manual','monitor-smartphone','连接电脑')}</details>`);
+}
+function confirmSheet(title,text,act,id=''){
+  open('confirm',title,`<p>${esc(text)}</p><button class="danger" data-act="${act}" data-id="${esc(id)}">确定</button>`);
+}
+async function handle(btn){
+  const {act,id,i,j}=btn.dataset;
+  switch(act){
+    case 'chat':case 'work': if(act!==current.mode)return switchTo(act);break;
+    case 'history':return history();
+    case 'select':return switchTo(current.mode,id);
+    case 'new':
+      await switchTo(current.mode,null,true);
+      draft.focus();
+      break;
+    case 'delete':
+      if(active.has(id))return toast('请先停止正在进行的任务');
+      return confirmSheet('删除记录？','这条记录和其中的生成图片、用量明细会从应用中删除。已另存的原图会保留。','removeThread',id);
+    case 'removeThread':{
+      const old=await dbOp('get',id);
+      await dbOp('delete',id);cache.delete(id);drafts.delete(id);drawingDrafts.delete(id);
+      for(const message of old?.messages||[]){
+        if(isDrawingFile(message.file))await call('deleteGenerated',{file:message.file}).catch(warn);
+      }
+      if(id===current.id)return switchTo(current.mode,null,true);
+      return history();
+    }
+    case 'draw':return drawSheet();
+    case 'quoteArt':{
+      const prompt=btn.closest('article').querySelector('.prose blockquote,.prose pre').innerText.trim();
+      return drawSheet({...pref.drawing,prompt,style:styleText()});
+    }
+    case 'textOnly':textOnly.add(current);updateControls();draft.focus();break;
+    case 'artConfig':return artConfig(modal==='draw');
+    case 'saveArt':return saveArtConfig();
+    case 'fixArt':{
+      const d=current.messages[i].drawing;
+      drawingDrafts.set(current.id,{...pref.drawing.picpi,prompt:d.description||d.prompt,style:d.style??styleText()});
+      return artConfig(true,'picpi');
+    }
+    case 'clearPicpi':return confirmSheet('移除 PicPi 密钥？','移除后，使用 PicPi 需要重新填写密钥。','clearPicpiNow');
+    case 'clearPicpiNow':info=await call('saveImageApi',{provider:'picpi',base:picpiBase,clear:true});closeSheet();updateControls();toast('PicPi 密钥已移除');break;
+    case 'clearArt':return confirmSheet('移除独立生图密钥？','聊天密钥和已生成的图片会保留。','clearArtNow');
+    case 'clearArtNow':info=await call('saveImageApi',{clear:true,base:''});closeSheet();toast('独立生图密钥已移除');break;
+    case 'generate':return generateDrawing();
+    case 'redraw':return drawSheet(current.messages[i].drawing);
+    case 'viewArt':return viewDrawing(i);
+    case 'saveArtFile':await call('saveGenerated',{file:current.messages[i].file});toast('原图已保存');break;
+    case 'attach':return attachmentSheet();
+    case 'capabilities':return capabilitySettings();
+    case 'saveCapabilities':return saveCapabilities();
+    case 'bing':return bingSheet(i);
+    case 'lookup':{
+      const query=$('#bingQuery').value.trim();
+      if(!query)return toast('请填写要查的关键词');
+      closeSheet();
+      return send(btn.dataset.retry==='1',query);
+    }
+    case 'webSearch':return toggleSearch();
+    case 'source':return call('openSource',{url:current.messages[i].sources[j].url});
+    case 'image':case 'camera':case 'document':return pickAttachment(act);
+    case 'remove':case 'removeDocument':attachmentDraft(current).splice(Number(j),1);syncDraft();break;
+    case 'previewDocument':return previewDocument(i,j);
+    case 'clearAttachments':unsent.delete(current);syncDraft();break;
+    case 'zoom':return open('zoom','图片',photo(btn.src,'preview'));
+    case 'settings':return settings();
+    case 'about':return aboutBaili();
+    case 'ledger':return openLedger(btn.dataset.scope||(!isChat()?'all':'here'));
+    case 'ledgerMore':return moreEntries();
+    case 'orangeUsage':return orangeAccount(btn);
+    case 'ledgerRates':return openRates();
+    case 'saveRates':return saveRates();
+    case 'ledgerBack':return openLedger(ledgerScope);
+    case 'api':return openAPI();
+    case 'model':if(!isChat())return pairSheet();
+    case 'modelChat':return open('model','模型与推理',modelFields()+cta('saveModel','check','保存')+row('api','key-round','聊天 API'));
+    case 'saveModel':return saveSettings(false);
+    case 'saveApi':return saveSettings(true);
+    case 'clear':return confirmSheet('移除密钥？','聊天记录会保留。','clearNow');
+    case 'clearNow':info=await call('saveApi',{base:info.base,clear:true});closeSheet();paint();break;
+    case 'personas':return personas();
+    case 'usePersona':return usePersona(id);
+    case 'editPersona':return editPersona(id);
+    case 'duplicatePersona':return editPersona(null,id);
+    case 'savePersona':return savePersona(id);
+    case 'removePersona':return removePersona(id);
+    case 'deletePersona':return deletePersona(id);
+    case 'memory':return memory();
+    case 'saveMemory':return saveMemory();
+    case 'pair':return pairSheet();
+    case 'scan':case 'scanAlbum':case 'manual':{
+      const error=$('#pairError');
+      error.hidden=true;
+      try{ info=await (act==='manual'?call('pair',{raw:$('#paircode').value}):call(act)); }
+      catch(e){
+        if(e.message==='已取消')return;
+        if(!error.isConnected)throw e;
+        error.hidden=false;error.textContent=e.message;return;
+      }
+      closeSheet();controls();paint();toast('已配对 '+info.pc.name);break;
+    }
+    case 'unpair':
+      if([...active.keys()].some(id=>cache.get(id).mode==='work'))return toast('请先停止正在进行的电脑任务');
+      return confirmSheet('解除本机配对？','手机将移除连接信息。也可在电脑端撤销授权。','forget');
+    case 'forget':info=await call('unpair');closeSheet();controls();paint();break;
+    case 'send':return send();
+    case 'retry':return send(true);
+    case 'copy':await call('copy',{text:current.messages[i].text});toast('已复制');break;
+    case 'download':{
+      const m=current.messages[i],f=m.files[j];
+      if(!info.pc)return pairSheet();
+      await call('download',{name:f.name,path:'/jobs/'+m.job+'/files/'+f.id});
+      toast('已保存 '+f.name);break;
+    }
+    case 'close':closeSheet();break;
+  }
+}
+document.addEventListener('click',e=>{
+  if(e.target===veil)return closeSheet();
+  const btn=e.target.closest('[data-act]');
+  if(!btn||!current)return;
+  if(btn.dataset.act==='zoom'&&modal==='zoom')return closeSheet();
+  if(btn.dataset.wait)return;
+  // The send control becomes a stop button while a request runs.
+  if(!['send','retry'].includes(btn.dataset.act)) btn.dataset.wait='1';
+  handle(btn).catch(warn).finally(()=>delete btn.dataset.wait);
+});
+draft.addEventListener('input',()=>{
+  if(!draft.value.trim())textOnly.delete(current);
+  draft.style.height='auto';draft.style.height=draft.scrollHeight+'px';updateControls();
+});
+draft.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&!active.has(current.id))send().catch(warn);
+});
+window.bailiBack=()=>{
+  if(!veil.hidden)closeSheet();
+  else if(document.activeElement===draft)draft.blur();
+  else call('exit').catch(warn);
+};
+async function start(){
+  await openDB();
+  try{info=await call('info');}catch(e){warn(e);}
+  await switchTo(pref.mode);
+}
+start().catch(warn);

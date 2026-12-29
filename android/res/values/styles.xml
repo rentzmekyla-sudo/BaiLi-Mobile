@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="BailiBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FBFAFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#FBFAFF</item>
+        <item name="android:navigationBarColor">#FBFAFF</item>
+        <item name="android:colorAccent">#7056A4</item>
+    </style>
+    <style name="ThemeBaili" parent="@style/BailiBase" />
+</resources>

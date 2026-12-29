@@ -1,0 +1,30 @@
+{
+  "name": "baili-mobile",
+  "version": "1.0.1",
+  "description": "在 Windows 上打开白璃安卓版的电脑配对页，查看手机配对、电脑服务与任务状态，按需停止服务。",
+  "author": {
+    "name": "白璃"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "白璃手机助手",
+    "shortDescription": "配对安卓手机，查看白璃工作台状态",
+    "longDescription": "在这台电脑上打开配对页，通过白璃安卓客户端提交 Codex 任务、查看进度和接收文件。可在对话中查询状态、停止空闲的电脑端。",
+    "developerName": "白璃",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "打开白璃手机助手，连接手机",
+      "查看白璃手机助手的配对和任务状态",
+      "停止白璃电脑端，保留配对"
+    ],
+    "brandColor": "#7255bf",
+    "logo": "./avatar.png",
+    "logoDark": "./avatar.png"
+  }
+}

@@ -1,0 +1,27 @@
+#contextLine{display:flex;align-items:center;justify-content:space-between;width:min(100%,790px);margin:0 auto;padding:0 17px;gap:8px;flex:none}
+#contextLine button{padding:0 4px;color:var(--sub);font-size:14px;min-width:0;gap:6px}
+#contextLine button:first-child{font-weight:600;color:var(--ink)}
+#contextLine span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#contextLine img{width:26px;height:26px;border-radius:50%}
+#contextLine svg{width:16px;height:16px;color:var(--accent)}
+#contextLine button:last-child{flex:none;font-size:13px}
+.personRow{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--edge)}
+.pickPerson{flex:1;min-width:0;padding:14px 0;gap:12px;justify-content:start;text-align:left}
+.pickPerson span{flex:1;min-width:0}
+.pickPerson img{width:42px;height:42px;border-radius:50%;background:var(--sky);object-fit:cover}
+.pickPerson small,.pickPerson b{display:block;overflow-wrap:anywhere}
+.pickPerson small{margin-top:5px}
+.pickPerson[aria-pressed=true],.clone{color:var(--accent)}
+.personRow .tool{color:var(--sub)}
+.clone{font-size:14px;padding:0}
+.editPersona [readonly]{color:var(--sub)}
+.noteChoice{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--wash);border-radius:10px;margin:3px 0 12px}
+.noteChoice label{position:relative;text-align:center;margin:0}
+.noteChoice input{position:absolute;inset:0;opacity:0;cursor:pointer;height:100%;margin:0}
+.noteChoice span{display:block;padding:10px 0;color:var(--sub)}
+.noteChoice input:checked+span{background:var(--paper);color:var(--accent);font-weight:600;border-radius:7px;box-shadow:0 1px 4px #403a600f}
+.noteChoice input:focus-visible+span{outline:1px solid var(--accent)}
+#noteScope{min-height:40px}
+.check input{flex:none}
+.personas p{margin-top:12px!important}
+@media(max-height:465px){#contextLine{display:none}}

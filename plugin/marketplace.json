@@ -1,0 +1,20 @@
+{
+  "name": "baili-local",
+  "interface": {
+    "displayName": "白璃 · 本地插件"
+  },
+  "plugins": [
+    {
+      "name": "baili-mobile",
+      "source": {
+        "source": "local",
+        "path": "./plugins/baili-mobile"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
