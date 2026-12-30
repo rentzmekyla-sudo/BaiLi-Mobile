@@ -15,7 +15,21 @@ function recordUse(t,task,usage={}){
   const record={id:task.key,kind:image?'image':'chat',time:task.time||Date.now(),
     model:usage?.model||task.model||''};
   if(image)record.images=1;
+  else rememberRequest(t,task.trace);
+  if(!image&&task.trace){
+    const prev=[...(t.ledger||[])].reverse().find(r=>r.kind==='chat');
+    const trace=record.trace={...task.trace};
+    if(prev?.trace&&task.trace.start!=null&&prev.trace.start!=null){
+      trace.shifted=trace.start>prev.trace.start;
+      trace.restored=trace.start<prev.trace.start;
+      trace.changed=trace.toolsChanged??(trace.mode!==prev.trace.mode);
+    }
+  }
   for(const k of usedKeys)if(validCount(usage?.[k]))record[k]=usage[k];
+  if(validCount(usage?.cacheWrite)){
+    record.cacheWrite=usage.cacheWrite;
+    if(usage.cacheWriteStandalone)record.cacheWriteStandalone=true;
+  }
   if(Number.isFinite(usage?.cost)&&usage.cost>=0&&/^[A-Z]{3}$/.test(usage.currency)){
     record.cost=usage.cost;record.currency=usage.currency;
   }
@@ -26,14 +40,14 @@ function recordUse(t,task,usage={}){
   if(t===current)ledgerBar(t);
 }
 function summarize(items){
-  const stats={input:null,output:null,cached:null,reasoning:null,base:0,images:0,missing:0};
+  const stats={input:null,output:null,cached:null,reasoning:null,base:0,images:0,missing:0,unknownCache:0};
   for(const r of items){
     if(r.kind==='image'){ stats.images+=r.images;continue; }
     if(r.input==null||r.output==null)stats.missing++;
     for(const k of ['input','output','reasoning'])if(validCount(r[k]))stats[k]+=r[k];
     if(validCount(r.input)&&validCount(r.cached)&&r.cached<=r.input){
       stats.cached+=r.cached;stats.base+=r.input;
-    }
+    }else stats.unknownCache++;
   }
   stats.hit=stats.base?percent(stats.cached,stats.base):'—';
   return stats;
@@ -101,17 +115,42 @@ function summaryHTML(items,all){
     metric('缓存命中',s.hit)+metric('已缓存',countText(s.cached))+metric('推理',countText(s.reasoning))+
     metric('生图',s.images+' 张')+'</dl>'+
     (context?'<dl class="billContext">'+context+'</dl>':'')+
-    '<small>仅统计已返回的用量，缓存已含在输入中'+note+'。</small>';
+    '<small>缓存已含在输入中'+note+'。'+(s.unknownCache?s.unknownCache+' 笔缺少有效缓存数据，未计入命中率。':'')+'</small>';
+}
+function cacheDetail(r){
+  const trace=r.trace;
+  const valid=validCount(r.input)&&validCount(r.cached)&&r.cached<=r.input;
+  const notes=[valid?'缓存 '+countText(r.cached)+(r.input?'（'+percent(r.cached,r.input)+'）':''):
+    r.cached==null?'缓存未返回':'缓存 '+countText(r.cached)+'（未计入比例）'];
+  if(r.cacheWrite!=null)notes.push('写入 '+countText(r.cacheWrite));
+  if(trace?.shifted)notes.push('历史起点后移');
+  else if(trace?.restored)notes.push('历史起点前移');
+  else if(trace?.trimmed)notes.push('历史受限');
+  if(trace?.changed)notes.push('工具切换');
+  if(trace?.routed)notes.push('已发缓存标识');
+  const summary='<small>'+notes.join(' · ')+'</small>';
+  if(!trace?.endpoint)return summary;
+  const rows=[trace.endpoint==='responses'?'Responses · instructions':'Chat Completions · system'];
+  const cause={messages:'消息数',files:'附件',text:'文本长度'}[trace.limit];
+  if(cause)rows.push('本轮历史受限：'+cause);
+  if(trace.same!=null){
+    rows.push('与上轮开头相同的完整消息：'+trace.same+' 条，正文 '+countText(trace.chars)+' 字符');
+    rows.push([trace.introChanged?'固定提示有变':'固定提示相同',trace.toolsChanged?'工具有变':'工具相同',
+      trace.keyChanged?'缓存标识有变':trace.routed?'标识相同':'未发标识'].join(' · '));
+    if(trace.routeChanged)rows.push('接口、服务地址或请求模型有变');
+  }else rows.push('暂无可对比的上轮请求');
+  return summary+'<details class="cacheCheck"><summary>缓存详情</summary>'+
+    rows.map(line=>'<small>'+esc(line)+'</small>').join('')+'</details>';
 }
 function detailRow(r){
   const when=new Date(r.time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
   const img=r.kind==='image';
   const type=img?'生图':'聊天';
   const qty=img?r.images+' 张':r.input==null&&r.output==null?(r.total==null?'未返回用量':'共 '+countText(r.total)+' tokens'):
-    '输入 '+countText(r.input)+' · 输出 '+countText(r.output)+' · 缓存 '+countText(r.cached)+(r.reasoning!=null?' · 推理 '+countText(r.reasoning):'');
+    '输入 '+countText(r.input)+' · 输出 '+countText(r.output)+(r.reasoning!=null?' · 推理 '+countText(r.reasoning):'');
   return '<li><div><b>'+type+'</b><time>'+esc(when)+'</time><strong>'+quoteRow(r).label+'</strong></div>'+
     (ledgerScope==='all'?'<span class="billFrom">'+esc(r.title||'新对话')+'</span>':'')+
-    '<span>'+esc(r.model||'未知模型')+'</span><small>'+qty+'</small></li>';
+    '<span>'+esc(r.model||'未知模型')+'</span><small>'+qty+'</small>'+(img?'':cacheDetail(r))+'</li>';
 }
 let shownEntries=[],entryCursor=0;
 function moreEntries(){

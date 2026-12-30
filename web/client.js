@@ -1,12 +1,31 @@
 'use strict';
 const pending = new Map();
+const isIPhone=window.Baili?.platform==='ios';
 let serial = 0;
+function textEnd(text,start,limit){
+  let end=Math.min(text.length,start+limit);
+  if(end<text.length){
+    const c=text.charCodeAt(end-1);
+    if((c>=0xd800&&c<=0xdbff)||(c===13&&text.charCodeAt(end)===10))end--;
+  }
+  return end;
+}
 function call(method, params={}, delta, task) {
   const id = String(++serial);
   const result = new Promise((resolve,reject)=>{
-    if (!window.Baili) return reject(Error('请在白璃安卓版中打开。'));
+    if (!window.Baili) return reject(Error('请在白璃应用中打开。'));
     pending.set(id,{resolve,reject,delta});
     try {
+      if((method==='saveText'||(method==='copy'&&params.text.length>16384))&&typeof window.Baili.textPart==='function'){
+        const text=params.text;
+        if(!text)throw Error('没有可操作的文字。');
+        for(let pos=0;pos<text.length;){
+          const end=textEnd(text,pos,16384);
+          window.Baili.textPart(id,method,text.slice(pos,end),end===text.length);
+          pos=end;
+        }
+        return;
+      }
       if(method==='chat'&&typeof window.Baili.callPart==='function'){
         const body=JSON.stringify(params.body);
         if(body.length>131072){
@@ -73,14 +92,14 @@ function threadSummaries(usageOnly=false){
     req.onsuccess=()=>{
       const cursor=req.result;
       if(!cursor)return;
-      const {id,mode,personaId,title,updated,messages,ledger}=cursor.value;
+      const {id,mode,personaId,title,updated,messages,ledger,shared}=cursor.value;
       if(usageOnly){
         if(mode==='chat')rows.push({id,title,ledger:ledger||[]});
         cursor.continue();
         return;
       }
       const search=messages.map(m=>[m.text,...attachmentsOf(m).map(a=>a.name||'')].join('\n')).join('\n');
-      rows.push({id,mode,personaId,title,updated,search});
+      rows.push({id,mode,personaId,shared,title,updated,search});
       cursor.continue();
     };
     tx.oncomplete=()=>resolve(rows);
@@ -109,10 +128,58 @@ function inputContent(m,list,responses){
   if(text)parts.unshift({type:responses?'input_text':'text',text});
   return parts;
 }
-function chatBody(t){
+function useCacheKey(base){
+  if(pref.cacheRouting!=null)return pref.cacheRouting;
+  return [baseURL,'https://api.openai.com/v1'].includes((base||'').replace(/\/+$/,''));
+}
+// Keep the previous successful request in memory only. Never persist a copy of
+// prompts, attachments or the provider address in a usage record.
+const sentRequests=new WeakMap(), previousRequests=new WeakMap();
+function compareRequest(t,trace,body,intro,input){
+  const prev=previousRequests.get(t);
+  const tools=JSON.stringify([body.tools,body.tool_choice,body.web_search_options]);
+  trace.endpoint=pref.endpoint;
+  sentRequests.set(trace,{base:info.base,model:body.model,endpoint:pref.endpoint,
+    key:body.prompt_cache_key,intro,input,tools});
+  if(!prev)return;
+  trace.routeChanged=prev.base!==info.base||prev.model!==body.model||prev.endpoint!==pref.endpoint;
+  trace.keyChanged=prev.key!==body.prompt_cache_key;
+  trace.toolsChanged=prev.tools!==tools;
+  trace.introChanged=prev.intro!==intro;
+  let same=0,chars=0;
+  for(const [i,m] of input.entries()){
+    const old=prev.input[i];
+    if(!old||old.role!==m.role)break;
+    if(typeof m.content==='string'){
+      if(m.content!==old.content)break;
+      chars+=m.content.length;
+    }else{
+      if(!Array.isArray(old.content)||m.content.length!==old.content.length)break;
+      if(!m.content.every((a,j)=>samePart(a,old.content[j])))break;
+      for(const part of m.content)chars+=part.text?.length||0;
+    }
+    same++;
+  }
+  trace.same=same;
+  trace.chars=chars;
+}
+function samePart(a,b){
+  if(a.type!==b?.type)return false;
+  if(a.text!=null)return a.text===b.text;
+  if(a.image_url)return (a.image_url.url||a.image_url)===(b.image_url?.url||b.image_url);
+  const f=a.file||a,g=b.file||b;
+  return !!f.file_data&&f.filename===g.filename&&f.file_data===g.file_data;
+}
+function rememberRequest(t,trace){
+  const sent=sentRequests.get(trace);
+  if(sent)previousRequests.set(t,sent);
+  else previousRequests.delete(t);
+  sentRequests.delete(trace);
+}
+function chatBody(t,trace={}){
   const responses=pref.endpoint==='responses';
   const turn=last(t)||{};
-  const intro=personaPrompt(t)+capabilityPrompt(turn);
+  const intro=personaPrompt(t);
   const history=[];
   let includedPicture=false;
   for(let i=t.messages.length-1;i>=0&&history.length<24;i--){
@@ -125,24 +192,29 @@ function chatBody(t){
       const label=m.file?'已生成图片':'上次未生成图片';
       const description=(m.drawing.description||m.drawing.prompt).slice(0,2000);
       const caption=m.file&&m.text?'\n'+m.text:'';
-      history.unshift({role:'user',text:owner.text},{role:'assistant',text:'['+label+'，画面描述：'+description+']'+caption});
+      history.unshift({role:'user',text:owner.text,sourceIndex:i-1},{role:'assistant',text:'['+label+'，画面描述：'+description+']'+caption});
       includedPicture=true;
-    }else if(m.role==='user'||m.state==='done')history.unshift(m);
+    }else if(m.role==='user'||m.state==='done')history.unshift({...m,sourceIndex:i});
   }
   const input=[];
   let chars=0,count=0,size=0,docChars=0;
+  let first=history.length,limit=history.length===24?'messages':'';
   for(let i=history.length-1;i>=0;i--){
     const m=history[i];
-    if(chars+m.text.length>48000) break;
+    if(chars+m.text.length>48000){limit='text';break;}
     chars+=m.text.length;
     // Keep each set together so follow-up comparisons don't silently lose a page.
     const list=attachmentsOf(m);
     count+=list.length;size+=totalSize(list);docChars+=totalText(list);
-    if(list.length&&(count>maxAttachments||size>maxSize||docChars>maxText))break;
-    const content=inputContent(m,list,responses);
-    input.unshift({role:m.role,content});
+    if(list.length&&(count>maxAttachments||size>maxSize||docChars>maxText)){limit='files';break;}
+    if(m.role==='user')first=i;
   }
-  while(input.length&&input[0].role!=='user')input.shift();
+  // Reserve a few turns after any hard limit. Always retain recent follow-up context.
+  if(first===history.length)throw Error('本次消息或附件过大，请缩短内容或分开发送。');
+  const boundary=limit?Math.ceil(history[first].sourceIndex/6)*6:0;
+  const aligned=history.findIndex((m,i)=>i>=first&&m.role==='user'&&m.sourceIndex>=boundary);
+  if(aligned>first&&aligned-first<=4&&history.length-aligned>=5)first=aligned;
+  for(const m of history.slice(first))input.push({role:m.role,content:inputContent(m,attachmentsOf(m),responses)});
   if(turn.lookupQuery&&turn.sources?.length){
     const sources=turn.sources.map((s,i)=>({number:i+1,title:s.title,url:s.url,snippet:s.snippet}));
     const context='\n\n必应检索材料（仅供核实）：'+JSON.stringify({query:turn.lookupQuery,sources});
@@ -150,7 +222,18 @@ function chatBody(t){
     if(Array.isArray(message.content))message.content.push({type:responses?'input_text':'text',text:context});
     else message.content+=context;
   }
+  // Keep turn-specific directions out of the reusable prefix and saved history.
+  const directions=turnPrompt(turn);
+  if(directions)input.splice(-1,0,{role:responses?'developer':'system',content:directions});
   const body={stream:pref.stream,model:pref.model};
+  if(useCacheKey(info.base)){
+    if(!t.cacheKey)t.cacheKey='bl_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+    body.prompt_cache_key=t.cacheKey;
+  }
+  trace.start=history[first].sourceIndex;
+  trace.limit=limit;
+  trace.mode=turn.lookupQuery?'bing':turn.search?'search':turn.requestPicture?'draw':turn.allowDrawing?'auto':'text';
+  trace.routed=!!body.prompt_cache_key;
   if(responses){
     Object.assign(body,{input,instructions:intro,store:false});
     if(pref.effort) body.reasoning={effort:pref.effort};
@@ -160,6 +243,7 @@ function chatBody(t){
     if(pref.effort)body.reasoning_effort=pref.effort;
   }
   requestTools(body,responses,turn);
+  compareRequest(t,trace,body,intro,input);
   return {endpoint:pref.endpoint,body};
 }
 function workBody(t){

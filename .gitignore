@@ -1,4 +1,6 @@
 /.build/
+/build/
+*.ipa
 /dist/
 /work/
 **/keys/

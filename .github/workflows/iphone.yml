@@ -1,0 +1,35 @@
+name: iPhone build
+
+on:
+  push:
+    branches: [ios/iphone-15]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build IPA and test on iPhone 15 Pro Max
+        shell: bash
+        run: |
+          mkdir -p build
+          bash ios/build.sh --smoke 2>&1 | tee build/build.log
+      - name: Upload IPA and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-build
+          path: |
+            build/BaiLi-1.5.4.ipa
+            build/screenshot.png
+            build/smoke.json
+            build/build.log
+            build/simulator.log
+          if-no-files-found: warn

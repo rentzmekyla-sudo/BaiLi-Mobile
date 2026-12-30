@@ -18,7 +18,7 @@ function personaPrompt(t){
   const p=profileFor(t);
   if(t.personaId&&t.personaId!==p.id)throw Error('未找到这段对话的人设，请新建对话。');
   let text=p.id==='baili'?bailiText:'你叫'+p.name+'。\n'+p.prompt;
-  text+='\n你在手机聊天模式，不能操作电脑。';
+  text+='\n你在手机聊天模式，不能操作电脑。'+capabilityPrompt();
   const notes=t.shared===false?t.privateNotes:p.notes;
   if(notes&&notes.trim())text+='\n用户手动记录的偏好与记忆：\n'+notes;
   return text;
