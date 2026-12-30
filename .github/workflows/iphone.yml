@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +21,10 @@ jobs:
         run: |
           mkdir -p build
           bash ios/build.sh --smoke 2>&1 | tee build/build.log
+      - name: Check simulated model replies
+        if: always()
+        run: cat ios/BaiLi/ModelAPI.swift ios/Tests/ModelAPISmoke.swift | xcrun --sdk macosx swift - 2>&1 | tee build/model.log
+        shell: bash
       - name: Upload IPA and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -31,5 +35,6 @@ jobs:
             build/screenshot.png
             build/smoke.json
             build/build.log
+            build/model.log
             build/simulator.log
           if-no-files-found: warn
