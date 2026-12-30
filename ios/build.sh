@@ -54,9 +54,14 @@ build_app() {
     plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" "$app/Info.plist"
     plutil -insert DTPlatformName -string "$sdk" "$app/Info.plist"
     plutil -insert DTSDKName -string "$sdk$sdk_version" "$app/Info.plist"
+    local -a options=(-O) signing=(--sign -)
+    if [[ "$sdk" == iphonesimulator ]]; then
+        options=(-Onone -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker ios/Tests/Simulator.entitlements)
+        signing+=(--entitlements ios/Tests/Simulator.entitlements)
+    fi
     xcrun --sdk "$sdk" swiftc -swift-version 5 -parse-as-library -module-name BaiLi \
-        -sdk "$sdk_path" -target "$triple" -O -o "$app/BaiLi" ios/BaiLi/*.swift
-    codesign --force --sign - --timestamp=none "$app"
+        -sdk "$sdk_path" -target "$triple" "${options[@]}" -o "$app/BaiLi" ios/BaiLi/*.swift
+    codesign --force "${signing[@]}" --timestamp=none "$app"
     codesign --verify --strict --verbose "$app"
 }
 
@@ -94,8 +99,8 @@ finish_simulator() {
 trap finish_simulator EXIT
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$sim_app"
-container=$(xcrun simctl get_app_container "$device" "$bundle" data)
 xcrun simctl launch "$device" "$bundle" --smoke
+container=$(xcrun simctl get_app_container "$device" "$bundle" data)
 report="$container/Documents/smoke.json"
 for ((i=0; i<40; i++)); do
     if [[ -s "$report" ]]; then break; fi
@@ -103,9 +108,11 @@ for ((i=0; i<40; i++)); do
 done
 if [[ ! -s "$report" ]]; then
     echo "Timed out waiting for Documents/smoke.json." >&2
+    if [[ -f "$container/Documents/stage.txt" ]]; then cat "$container/Documents/stage.txt"; fi
     exit 1
 fi
 cp "$report" build/smoke.json
+sleep 2
 xcrun simctl io "$device" screenshot build/screenshot.png
 xcrun --sdk macosx swift - <<'SWIFT'
 import Foundation

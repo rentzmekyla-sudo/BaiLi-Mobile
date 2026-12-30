@@ -206,7 +206,7 @@ final class ChatScreen: UIViewController, WKNavigationDelegate {
             return try await media.perform(method,params:p) { [weak self] item in
                 guard let bytes = try? JSONSerialization.data(withJSONObject:item),
                       let s = String(data:bytes,encoding:.utf8) else { return }
-                await self?.delta(key,s)
+                self?.delta(key,s)
             }
         case "pair","scan","scanAlbum":
             var pairing = p
@@ -232,6 +232,28 @@ final class ChatScreen: UIViewController, WKNavigationDelegate {
 #if targetEnvironment(simulator)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard ProcessInfo.processInfo.arguments.contains("--smoke") else { return }
+        let directory = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+        let stage = directory.appendingPathComponent("stage.txt")
+        let report = directory.appendingPathComponent("smoke.json")
+        func write(_ object: [String:Any]) {
+            do {
+                try JSONSerialization.data(withJSONObject:object).write(to:report,options:.atomic)
+            } catch { NSLog("BaiLi check failed to write report: %@",String(describing:error)) }
+        }
+        do {
+            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            try Data("keychain".utf8).write(to:stage)
+            try Vault.put("smoke",["value":"test"])
+            let sample = try Vault.get("smoke")
+            try Vault.put("smoke",[:])
+            guard sample["value"] == "test", try Vault.get("smoke").isEmpty else {
+                throw AppError("Keychain check did not round trip")
+            }
+            try Data("view".utf8).write(to:stage)
+        } catch {
+            write(["ok":false,"stage":"keychain","error":error.localizedDescription])
+            return
+        }
         let script = """
         const wait = () => new Promise(r=>setTimeout(r,100));
         for(let i=0;i<120;i++){
@@ -250,7 +272,7 @@ final class ChatScreen: UIViewController, WKNavigationDelegate {
         const w=innerWidth, h=innerHeight, send=document.querySelector('#send').getBoundingClientRect();
         const artwork=document.querySelector('.mascot img').naturalWidth;
         return {ok:ok&&menu&&artwork>0&&send.right<=w&&send.bottom<=h&&send.width>0,
-                 persistence:ok,menu,artwork,w,h};
+                 persistence:ok,menu,artwork,w,h,keychain:true};
         """
         webView.callAsyncJavaScript(script,arguments:[:],in:nil,in:.page) { result in
             let data: [String:Any]
@@ -258,8 +280,7 @@ final class ChatScreen: UIViewController, WKNavigationDelegate {
             case .success(let value): data = value as? [String:Any] ?? ["ok":false]
             case .failure(let e): data = ["ok":false,"error":String(describing:e)]
             }
-            let file = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("smoke.json")
-            try? JSONSerialization.data(withJSONObject:data).write(to:file,options:.atomic)
+            write(data)
         }
     }
 #endif

@@ -23,7 +23,7 @@ enum Vault {
         if status == errSecItemNotFound { return [:] }
         guard status == errSecSuccess, let data = item as? Data,
               let result = try? JSONDecoder().decode([String:String].self, from:data)
-        else { throw AppError("无法读取钥匙串，请解锁 iPhone 后再试。") }
+        else { throw AppError("无法读取钥匙串（\(status)），请检查手机解锁状态和签名权限。") }
         return result
     }
 
@@ -43,7 +43,7 @@ enum Vault {
             params.merge(payload) { _, v in v }
             status = SecItemAdd(params as CFDictionary, nil)
         }
-        if status != errSecSuccess { throw AppError("无法保存到钥匙串，请确认应用已正确签名。") }
+        if status != errSecSuccess { throw AppError("无法保存到钥匙串（\(status)），请确认应用已正确签名。") }
     }
 
     static func info() throws -> [String:Any] {

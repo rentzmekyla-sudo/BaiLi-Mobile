@@ -28,7 +28,7 @@ jobs:
           path: build/BaiLi-1.5.4.ipa
       - name: Start iPhone 15 Pro Max and verify the UI
         shell: bash
-        timeout-minutes: 6
+        timeout-minutes: 12
         run: bash ios/build.sh --sim-only 2>&1 | tee build/simulator-build.log
       - name: Check simulated model replies
         if: always()
