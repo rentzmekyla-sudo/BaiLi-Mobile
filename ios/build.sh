@@ -2,8 +2,8 @@
 # From the repository root: bash ios/build.sh [--smoke]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --smoke ) ]]; then
-    echo "Usage: bash ios/build.sh [--smoke]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --smoke && "$1" != --sim-only ) ]]; then
+    echo "Usage: bash ios/build.sh [--smoke|--sim-only]" >&2
     exit 2
 fi
 
@@ -60,6 +60,7 @@ build_app() {
     codesign --verify --strict --verbose "$app"
 }
 
+if [[ "${1:-}" != --sim-only ]]; then
 build_app iphoneos iPhoneOS "arm64-apple-ios$minimum" build/Payload/BaiLi.app
 (
     cd build
@@ -68,6 +69,7 @@ build_app iphoneos iPhoneOS "arm64-apple-ios$minimum" build/Payload/BaiLi.app
     unzip -tq "$ipa"
 )
 echo "Built build/$ipa (ad hoc signature; re-sign before installing on iPhone)."
+fi
 if [[ $# -eq 0 ]]; then exit 0; fi
 
 sim_app=build/Simulator/BaiLi.app
