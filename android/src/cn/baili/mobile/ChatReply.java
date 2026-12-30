@@ -122,7 +122,7 @@ final class ChatReply {
         boolean finished = terminal(msg, true);
         drawing.event(msg);
         sources.accept(msg);
-        if (finished || usageRecord(msg)) usage.accept(msg);
+        if (finished || usageRecord(msg)) usage.accept(msg, !type.startsWith("response."));
         else usage.model(msg);
         JSONObject response = msg.optJSONObject("response");
         if (response != null) {
@@ -154,11 +154,17 @@ final class ChatReply {
     // Some relays emit usage in a separate empty-choice chunk after finish_reason. Do not
     // feed this optional trailer into the answer/tool parsers, or wait a full network timeout.
     private void trailer(BufferedReader reader, int remaining) {
-        ScheduledFuture<?> timeout = stopTail == null ? null : TAIL_LIMIT.schedule(stopTail, 1500, TimeUnit.MILLISECONDS);
+        // A finish frame may already contain totals, with cache details following separately.
+        boolean writesOnly = !usage.needsTrailer();
+        if (writesOnly && !usage.missingWrite()) return;
+        int waitMs = usage.hasTokens() ? 250 : 1500;
+        ScheduledFuture<?> timeout = writesOnly || stopTail == null ? null
+                : TAIL_LIMIT.schedule(stopTail, waitMs, TimeUnit.MILLISECONDS);
         try {
             StringBuilder line = new StringBuilder();
             for (int i = 0; i < Math.min(remaining, 65536); i++) {
-                if (timeout == null && !reader.ready()) break;
+                // Never block for an optional write count once totals and reads are complete.
+                if ((writesOnly || timeout == null) && !reader.ready()) break;
                 int ch = reader.read();
                 if (ch < 0 || ch == '\n' || ch == '\r') {
                     String row = line.toString().trim();
@@ -169,8 +175,10 @@ final class ChatReply {
                         if (payload.isEmpty()) continue;
                         JSONObject msg = parse(payload);
                         if (usageRecord(msg)) {
-                            usage.accept(msg);
-                            if (usage.hasTokens()) break;
+                            if (writesOnly) usage.chatWrite(msg.optJSONObject("usage"));
+                            else usage.accept(msg, true);
+                            writesOnly = !usage.needsTrailer();
+                            if (writesOnly && !usage.missingWrite()) break;
                         }
                     }
                     if (ch < 0) break;
@@ -206,7 +214,7 @@ final class ChatReply {
                 JSONObject frame = parse(payload);
                 if (event(frame)) {
                     finished = true;
-                    if (frame.has("choices") && !usage.hasTokens())
+                    if (frame.has("choices"))
                         trailer(reader, 16 * 1024 * 1024 - size);
                     break;
                 }

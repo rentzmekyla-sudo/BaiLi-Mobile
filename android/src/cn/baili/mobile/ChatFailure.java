@@ -18,6 +18,7 @@ final class ChatFailure {
         if (error == null) error = body;
         String fields = (error.optString("code") + " " + error.optString("param") + " "
                 + error.optString("message") + " " + error.optString("type")).toLowerCase(Locale.ROOT);
+        if (fields.contains("prompt_cache_key")) return "对话缓存标识";
         if (fields.contains("include_usage") || fields.contains("stream_options")) return "流式用量";
         if (fields.contains("web_search") || fields.contains("web search") || fields.contains("search_context_size")
                 || fields.contains("联网搜索")) return "联网搜索";
@@ -43,6 +44,10 @@ final class ChatFailure {
         switch (status) {
             case 400: case 422:
                 String field = category(body);
+                if (field.equals("对话缓存标识")) {
+                    reason = "接口拒绝了缓存标识，请在「聊天 API」中关闭「对话缓存标识」后重试。";
+                    break;
+                }
                 if (field.equals("流式用量")) {
                     reason = "接口不支持流式用量统计，请在聊天 API 设置中关闭「逐字显示回复」后重试。";
                     break;

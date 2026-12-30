@@ -40,6 +40,10 @@
 #billList strong{margin-left:auto;color:var(--accent);font-weight:600}
 #billList span,#billList small{display:block;color:var(--sub);margin-top:3px}
 #billList .billFrom{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+#billList .cacheCheck{margin:0;padding:0}
+#billList .cacheCheck summary{color:var(--accent);padding:9px 0 5px;font-size:13px}
+#billList .cacheCheck[open]{padding-bottom:4px}
+#billList .cacheCheck small{line-height:1.6;overflow-wrap:anywhere}
 #billMore,.rateBack{width:100%;margin-top:8px}
 .billEmpty{padding:20px 0 14px;text-align:center}
 .billEmpty svg{margin:0 auto 6px;width:28px;height:28px;color:var(--accent)}

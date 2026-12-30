@@ -13,7 +13,9 @@ import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.TransactionTooLargeException;
 import android.provider.MediaStore;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebChromeClient;
@@ -21,9 +23,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -40,18 +46,24 @@ public final class MainActivity extends Activity {
     private final Map<String,Connection> active = new ConcurrentHashMap<>();
     private final Map<String,ChatUpload> uploads = new ConcurrentHashMap<>();
     private final Map<String,String> uploadKeys = new ConcurrentHashMap<>();
+    private final Bridge bridge = new Bridge();
     private volatile boolean destroyed;
     private WebView page;
     private Vault vault;
     private Generated generated;
     private static final int IMAGE = 101, SCAN = 102, QR_CAMERA = 103, SAVE = 104, SAVE_IMAGE = 105,
-            PHOTO = 106, DOCUMENT = 107, PHOTO_PERMISSION = 108;
+            PHOTO = 106, DOCUMENT = 107, PHOTO_PERMISSION = 108, SAVE_TEXT = 110;
     private static final int PHOTO_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION
             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+    // A plain text clip uses UTF-16 in Binder's shared 1 MiB transaction buffer.
+    private static final int MAX_CLIP_CHARS = 480 * 1024;
+    private static final int MAX_SAVE_CHARS = 32 * 1024 * 1024;
+    private static final String CLIP_TOO_LONG = "内容过长，请分段复制或保存为 TXT。";
     private Uri captureUri;
     private String pickerId;
     private int pickerLimit = 1;
     private String downloadPath;
+    private List<String> textToSave;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -70,7 +82,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         page.setWebViewClient(new LocalPage(getAssets(), generated));
         page.setWebChromeClient(new WebChromeClient());
-        page.addJavascriptInterface(new Bridge(), "Baili");
+        page.addJavascriptInterface(bridge, "Baili");
         setContentView(page);
         page.loadUrl(LocalPage.START);
     }
@@ -82,6 +94,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        bridge.clearText();
+        textToSave = null;
         discardCapture();
         for (Connection conn : active.values()) aborts.execute(conn::cancel);
         for (ChatUpload upload : uploads.values()) upload.close();
@@ -140,6 +154,87 @@ public final class MainActivity extends Activity {
     private void success(String id) { reply(id, new JSONObject(), null, null); }
 
     private final class Bridge {
+        // The page sends each text synchronously. Keep only one partial transfer and
+        // remember its ID after failure so a late suffix cannot overwrite the clipboard.
+        private String textId, textMethod;
+        private int textLength;
+        private List<String> textParts;
+        private Runnable textTimeout;
+
+        private synchronized void clearText() {
+            textParts = null;
+            textMethod = null;
+            if (textTimeout != null) {
+                Runnable timer = textTimeout;
+                textTimeout = null;
+                runOnUiThread(() -> { if (page != null) page.removeCallbacks(timer); });
+            }
+        }
+
+        private synchronized void expireText(String id) {
+            if (textParts != null && id.equals(textId)) {
+                clearText();
+                fail(id, "文字传输超时，请重试。");
+            }
+        }
+
+        @JavascriptInterface public synchronized void textPart(String id, String method, String chunk, boolean last) {
+            if (destroyed || id == null || !id.matches("[0-9]{1,20}")) return;
+            if (!id.equals(textId)) {
+                // client.js uses increasing decimal IDs. Discard tails of superseded requests.
+                if (textId != null && (id.length() < textId.length()
+                        || (id.length() == textId.length() && id.compareTo(textId) < 0))) return;
+                if (textParts != null) {
+                    clearText();
+                    fail(textId, "文字传输中断，请重试。");
+                }
+                textId = id;
+                textMethod = method;
+                textLength = 0;
+                textParts = new ArrayList<>();
+                if (!last) {
+                    Runnable timer = () -> expireText(id);
+                    textTimeout = timer;
+                    runOnUiThread(() -> { if (page != null) page.postDelayed(timer, 60000); });
+                }
+            }
+            if (textParts == null) return;
+            boolean copy = "copy".equals(method);
+            if ((!copy && !"saveText".equals(method)) || !method.equals(textMethod)
+                    || chunk == null || chunk.length() > 16 * 1024 || textParts.size() >= 4096) {
+                clearText();
+                fail(id, "文字传输不完整，请重试。");
+                return;
+            }
+            textLength += chunk.length();
+            if (textLength > (copy ? MAX_CLIP_CHARS : MAX_SAVE_CHARS)) {
+                clearText();
+                fail(id, copy ? CLIP_TOO_LONG : "文字过长，请分段保存。");
+                return;
+            }
+            textParts.add(chunk);
+            if (!last) return;
+            List<String> parts = textParts;
+            clearText();
+            if (textLength == 0) {
+                fail(id, copy ? "没有可复制的文字。" : "没有可保存的文字。");
+            } else if (copy) {
+                String text = String.join("", parts);
+                runOnUiThread(() -> { if (page != null) copyText(id, text); });
+            } else {
+                runOnUiThread(() -> {
+                    if (page == null) return;
+                    if (pickerId != null) {
+                        fail(id, "请先完成当前的选择。");
+                        return;
+                    }
+                    pickerId = id;
+                    textToSave = parts;
+                    pick(SAVE_TEXT, new JSONObject());
+                });
+            }
+        }
+
         @JavascriptInterface public void callPart(String id, String chunk, boolean last) {
             if (destroyed || id == null || !id.matches("[0-9]{1,20}") || chunk == null) return;
             ChatUpload upload = uploads.get(id);
@@ -349,7 +444,7 @@ public final class MainActivity extends Activity {
             case "openSource":
                 java.net.URI source = SearchSources.webUrl(params.optString("url"));
                 if (source == null) {
-                    fail(id, "无效的来源网址。");
+                    fail(id, "无效的网页链接。");
                     break;
                 }
                 try {
@@ -360,11 +455,7 @@ public final class MainActivity extends Activity {
                     fail(id, "无法打开网页，请检查系统浏览器。");
                 }
                 break;
-            case "copy":
-                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-                clipboard.setPrimaryClip(ClipData.newPlainText("白璃", params.optString("text")));
-                success(id);
-                break;
+            case "copy": copyText(id, params.opt("text")); break;
             case "exit":
                 success(id);
                 moveTaskToBack(true);
@@ -373,11 +464,57 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void copyText(String id, Object value) {
+        if (!(value instanceof String) || ((String)value).isEmpty()) {
+            fail(id, "没有可复制的文字。");
+            return;
+        }
+        String text = (String)value;
+        if (text.length() > MAX_CLIP_CHARS) {
+            fail(id, CLIP_TOO_LONG);
+            return;
+        }
+        try {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            if (clipboard == null) {
+                Log.w("Baili", "Clipboard service unavailable");
+                fail(id, "剪贴板暂不可用，请稍后重试。");
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("白璃", text));
+        } catch (RuntimeException error) {
+            // Exception messages from the system may contain the clip itself.
+            Throwable cause = error.getCause() == null ? error : error.getCause();
+            Log.w("Baili", "Clipboard write failed: " + cause.getClass().getSimpleName());
+            if (cause instanceof TransactionTooLargeException) fail(id, CLIP_TOO_LONG);
+            else if (error instanceof SecurityException || cause instanceof SecurityException)
+                fail(id, "系统拒绝了复制，请检查剪贴板权限。");
+            else fail(id, "剪贴板暂不可用，请稍后重试。");
+            return;
+        }
+        success(id);
+    }
+
+    private void saveText(String id, Uri uri, List<String> parts) {
+        try {
+            OutputStream stream = getContentResolver().openOutputStream(uri, "w");
+            if (stream == null) throw new IOException();
+            try (OutputStreamWriter writer = new OutputStreamWriter(stream, StandardCharsets.UTF_8.newEncoder())) {
+                for (String part : parts) writer.write(part);
+            }
+        } catch (IOException | RuntimeException error) {
+            fail(id, "未能保存完整的 TXT 文件，请检查剩余空间或换一个保存位置。");
+            return;
+        }
+        success(id);
+    }
+
     private void endPicker(String reason) {
         discardCapture();
         if (pickerId != null) fail(pickerId, reason);
         pickerId = null;
         downloadPath = null;
+        textToSave = null;
     }
 
     private void discardCapture() {
@@ -417,6 +554,9 @@ public final class MainActivity extends Activity {
             } else if (action == DOCUMENT) {
                 intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pickerLimit > 1);
+            } else if (action == SAVE_TEXT) {
+                intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .putExtra(Intent.EXTRA_TITLE, "白璃文字.txt").setType("text/plain");
             } else if (action == SAVE || action == SAVE_IMAGE) {
                 downloadPath = params.optString(action == SAVE ? "path" : "file");
                 if (action == SAVE_IMAGE && !generated.exists(downloadPath)) {
@@ -489,8 +629,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode < IMAGE || requestCode > DOCUMENT) return;
+        if ((requestCode < IMAGE || requestCode > DOCUMENT) && requestCode != SAVE_TEXT) return;
         if (pickerId == null) return;
+        if ((requestCode == SAVE_TEXT) != (textToSave != null)) return;
         if (requestCode == QR_CAMERA) {
             if (resultCode == RESULT_FIRST_USER) {
                 pick(SCAN, new JSONObject());
@@ -536,6 +677,12 @@ public final class MainActivity extends Activity {
         }
         pickerId = null;
         downloadPath = null;
+        if (requestCode == SAVE_TEXT) {
+            List<String> parts = textToSave;
+            textToSave = null;
+            workers.execute(() -> saveText(id, uri, parts));
+            return;
+        }
         async(id, conn -> {
             if (requestCode == SAVE || requestCode == SAVE_IMAGE) {
                 try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {

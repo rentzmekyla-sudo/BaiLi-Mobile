@@ -21,7 +21,26 @@
 .noteChoice span{display:block;padding:10px 0;color:var(--sub)}
 .noteChoice input:checked+span{background:var(--paper);color:var(--accent);font-weight:600;border-radius:7px;box-shadow:0 1px 4px #403a600f}
 .noteChoice input:focus-visible+span{outline:1px solid var(--accent)}
-#noteScope{min-height:40px}
+#sheet.memory{display:flex;flex-direction:column;overflow:hidden;padding-bottom:calc(19px + env(safe-area-inset-bottom))}
+.memory .heading,.memorySave{flex:none}
+.memoryBody{overflow-y:auto;overscroll-behavior:contain;margin:0 -4px;padding:0 4px}
+#sheet #noteScope{margin-bottom:10px}
+.memoryTitle{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px;font-weight:600;margin:12px 0 7px}
+.memory .check{margin:2px 0;min-height:44px}
+.memory .check small{margin-left:auto}
+.memoryItem{display:flex;align-items:center;min-height:50px;border-top:1px solid var(--edge);font-size:15px}
+.memoryItem span,.memoryItem textarea{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.memoryItem span{padding:11px 4px 11px 0}
+.memoryItem textarea{margin:8px 4px 8px 0}
+.memoryItem button{color:var(--accent);flex:none}
+.memoryItem button svg{width:18px;height:18px}
+.memoryItem .removeMemory{color:var(--sub)}
+.memoryItem .undoMemory{padding:0 8px;font-size:14px}
+.memoryItem.removed span{color:var(--sub);text-decoration:line-through}
+.memoryItem:not(.removed) .undoMemory,.memoryItem.removed .tool,.memoryItem.removed textarea,
+.memoryItem:not(.editing) textarea,.memoryItem:not(.editing) .doneMemory,
+.memoryItem.editing:not(.removed) span,.memoryItem.editing .editMemory{display:none}
+#sheet .memorySave .primary{margin:12px 0 0}
 .check input{flex:none}
 .personas p{margin-top:12px!important}
 @media(max-height:465px){#contextLine{display:none}}

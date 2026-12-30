@@ -85,6 +85,7 @@ window.BailiPricing=(()=>{
     const cost=usage.cost??record.cost;
     const currency=usage.currency??record.currency;
     if(money(cost)&&typeof currency==='string'&&/^[a-z]{3}$/i.test(currency))return cost;
+    if(usage.cacheWriteStandalone&&usage.cacheWrite>0)return null;
     const time=stamp(record.time??record.at??usage.time??Date.now());
     const model=usage.model||record.model;
     const p=rate(model,settings,time);

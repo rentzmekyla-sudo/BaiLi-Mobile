@@ -4,7 +4,40 @@ const feed=$('#feed'), draft=$('#draft'), veil=$('#veil'), sheet=$('#sheet');
 let info={hasKey:false,pc:null}, current, modal='', noticeTimer, sending=false;
 const active=new Map(), cache=new Map(), drafts=new Map();
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const md=window.markdownit({html:false,breaks:true,linkify:false}).disable(['image','link','autolink']);
+const md=window.markdownit({html:false,breaks:true,linkify:true}).disable('image');
+// Match the whole address so webUrl rejects credentials instead of linking a partial host.
+md.linkify.set({fuzzyLink:false,fuzzyEmail:false,urlAuth:true});
+function webUrl(value){
+  if(!/^https?:\/\/[^/\\\s]/i.test(value)||value.length>8192)return '';
+  try{
+    const url=new URL(value);
+    return url.username||url.password||url.port==='0'||url.href.length>8192?'':url.href;
+  }catch{return '';}
+}
+md.validateLink=value=>!!webUrl(value);
+// Keep navigation in the Android bridge, even for long presses and modified clicks.
+function webLink(url){
+  return `<a role="link" tabindex="0" data-act="webLink" data-url="${esc(url)}" title="${esc(url)}">`;
+}
+md.renderer.rules.link_open=(tokens,i)=>webLink(webUrl(tokens[i].attrGet('href')));
+function bubbleText(value){
+  const text=value||'';
+  let html='',pos=0;
+  for(const match of md.linkify.match(text)||[]){
+    const url=webUrl(match.url);
+    if(!url)continue;
+    html+=esc(text.slice(pos,match.index))+webLink(url)+esc(match.raw)+'</a>';
+    pos=match.lastIndex;
+  }
+  return html+esc(text.slice(pos));
+}
+const blockCopy=label=>tool('copyBlock','copy',label);
+md.renderer.rules.blockquote_open=()=>`<div class="quoteBlock">${blockCopy('复制引用')}<blockquote>\n`;
+md.renderer.rules.blockquote_close=()=>'</blockquote></div>\n';
+for(const type of ['fence','code_block']){
+  const render=md.renderer.rules[type];
+  md.renderer.rules[type]=(...args)=>`<div class="codeBlock">${blockCopy('复制代码')}${render(...args)}</div>\n`;
+}
 function icon(k){
   const shapes=iconNodes[k]||[];
   return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">'+shapes.map(([tag,attr])=>'<'+tag+' '+Object.entries(attr).map(([k,v])=>k+'="'+esc(v)+'"').join(' ')+'/>').join('')+'</svg>';
@@ -21,6 +54,96 @@ function toast(text){
   noticeTimer=setTimeout(()=>$('#notice').hidden=true,3200);
 }
 function warn(e){ if(e.message!=='已取消')toast(e.message||String(e)); }
+function copySheet(text,reason=''){
+  const size=text.length>1000?1000:200;
+  open('manualCopy','分段复制',`
+    <p id="copyStatus" role="status" ${reason?'':'hidden'}>${esc(reason)}</p>
+    <div class="partSize"><span id="partCount"></span><select aria-label="每段长度" id="partLimit">
+      ${[200,1000,4000].map(n=>'<option value="'+n+'" '+(n===size?'selected':'')+'>每段最多 '+n+' 字</option>').join('')}
+    </select></div>
+    <textarea readonly rows="7" aria-label="待复制的文字"></textarea>
+    <div class="partNav">${tool('prevPart','chevron-left','上一段')}
+      <button data-act="copyPart" class="primary">${icon('copy')}复制本段</button>
+      ${tool('nextPart','chevron-right','下一段')}</div>
+    ${row('saveText','download','保存全文为 TXT')}`);
+  const area=$('#sheet textarea'),limit=$('#partLimit'),status=$('#copyStatus');
+  const copy=$('#sheet [data-act=copyPart]'),saved=$('#sheet [data-act=saveText] small');
+  let splits,index=0;
+  const show=()=>{
+    copy.innerHTML=icon('copy')+'复制本段';
+    area.value=text.slice(splits[index],splits[index+1]);
+    area.scrollTop=0;
+    $('#partCount').textContent='第 '+(index+1)+' / '+(splits.length-1)+' 段';
+    $('[data-act=prevPart]').disabled=index===0;
+    $('[data-act=nextPart]').disabled=index===splits.length-2;
+  };
+  const divide=()=>{
+    splits=[0];
+    const n=Number(limit.value);
+    for(let pos=0;pos<text.length;){
+      let end=textEnd(text,pos,n);
+      if(end<text.length){
+        const line=pos+text.slice(pos,end).lastIndexOf('\n')+1;
+        if(line>pos+n/2)end=line;
+      }
+      splits.push(end);
+      pos=end;
+    }
+    index=0;show();
+  };
+  limit.onchange=divide;
+  const bind=(name,fn)=>{
+    const btn=$('#sheet [data-act='+name+']');
+    btn.onclick=async e=>{
+      e.stopPropagation();
+      if(btn.dataset.wait)return;
+      btn.dataset.wait='1';
+      try{await fn();}
+      catch(error){
+        if(error.message!=='已取消'){
+          status.textContent=error.message;status.hidden=false;
+          if(name==='copyPart'){area.focus();area.select();}
+        }
+      }finally{delete btn.dataset.wait;}
+    };
+  };
+  bind('prevPart',()=>{index--;show();});
+  bind('nextPart',()=>{index++;show();});
+  bind('copyPart',async()=>{
+    const page=index;
+    await call('copy',{text:text.slice(splits[page],splits[page+1])});
+    status.hidden=true;
+    if(index===page)copy.innerHTML=icon('check')+'已复制本段';
+  });
+  bind('saveText',async()=>{await call('saveText',{text});saved.textContent='已保存';});
+  divide();
+}
+async function copyMessage(text){
+  if(!text)return toast('没有可复制的内容');
+  try{
+    if(text.length>480*1024)throw Error('内容过长，请分段复制。');
+    await call('copy',{text});
+    toast('已复制');
+  }catch(e){
+    const reason=(e.message||'剪贴板暂时不可用。').slice(0,100);
+    if(!veil.hidden)return toast(reason);
+    clearTimeout(noticeTimer);
+    $('#notice').hidden=true;
+    copySheet(text,reason);
+  }
+}
+document.addEventListener('copy',e=>{
+  if(!e.cancelable||e.defaultPrevented||!veil.hidden||e.target.closest?.('input,textarea,[contenteditable]'))return;
+  const selection=window.getSelection();
+  if(!selection||selection.rangeCount!==1||selection.isCollapsed)return;
+  const node=selection.getRangeAt(0).commonAncestorContainer;
+  const body=(node.nodeType===Node.ELEMENT_NODE?node:node.parentElement)?.closest('.prose,.bubble');
+  if(!body||!feed.contains(body))return;
+  const text=selection.toString();
+  if(!text)return;
+  e.preventDefault();
+  copyMessage(text);
+});
 const isChat=()=>current.mode==='chat';
 function blank(mode,roleId){
   const t={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),mode,messages:[],updated:Date.now(),title:''};
@@ -53,7 +176,7 @@ function greeting(){
 }
 function msgHTML(m,i,t){
   const own=m.role==='user', busy=m.state==='running', err=m.error;
-  let body=own?`<div class="bubble">${esc(m.text)}</div>`:`<div class="prose">${md.render(m.text)}</div>`;
+  let body=own?`<div class="bubble">${bubbleText(m.text)}</div>`:`<div class="prose">${md.render(m.text)}</div>`;
   if(m.progress&&m.progress.length)body=`<details class="progress" ${busy?'open':''}><summary>${busy?'正在处理':'任务进度'} · ${m.progress.length}</summary><ol>${m.progress.slice(-8).map(x=>'<li>'+esc(x)+'</li>').join('')}</ol></details>`+body;
   const files=(m.files||[]).map((f,j)=>`<button class="file" data-act="download" data-i="${i}" data-j="${j}">${icon('file-text')}<span>${esc(f.name)}<small>${Math.max(1,Math.round(f.size/1024))} KB</small></span>${icon('download')}</button>`).join('');
   const canRetry=!own&&!m.drawing&&i===t.messages.length-1&&!busy&&m.state!=='done';
@@ -66,7 +189,9 @@ function msgHTML(m,i,t){
     ${messageAttachments(m,i)}${body}${files}${searchResult(m,i)}
     ${busy&&!m.text?`<div class="pulse">${icon('loader-circle')}${m.drawing?'正在画图':m.search?'正在联网查证':m.job?'电脑正在处理':'正在思考'}…</div>`:''}
     ${err?`<p class="error">${esc(err)}</p>`:''}
-    ${!own&&!busy?`<div class="msg-tools">${m.text?tool('copy','copy','复制',`data-i="${i}"`):''}
+    ${!own&&!busy?memoryOfferHTML(t,m,i):''}
+    ${!busy&&(!own||m.text?.length>200)?`<div class="msg-tools">${m.text?tool('copy','copy','复制整条消息',`data-i="${i}"`):''}
+      ${m.text?.length>200?`<button data-act="copyParts" data-i="${i}">${icon('file-text')}分段复制</button>`:''}
       ${hasPrompt?`<button class="quoteArt" data-act="quoteArt">${icon('image-plus')}用这段画图</button>`:''}
       ${canRetry?`<button data-act="retry">${icon('refresh-cw')}${m.state==='offline'?'恢复进度':'重试'}</button>`:''}</div>`:''}
   </article>`;
@@ -166,7 +291,7 @@ async function poll(t,m,op){
 function acknowledge(task){
   if(task)call('ackTask',{key:task.key}).catch(()=>{});
 }
-async function phase(t,m,op,method,params,delta){
+async function phase(t,m,op,method,params,delta,trace){
   const old=m.task;
   if(old?.method===method){
     const watch=call('watchTask',{key:old.key},delta);
@@ -174,7 +299,8 @@ async function phase(t,m,op,method,params,delta){
     return watch;
   }
   const key=t.id+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
-  m.task={key,method,model:params.body?.model||params.model,time:Date.now()};
+  m.task={key,method,model:params.body?.model||params.model,time:Date.now(),trace};
+  if(method==='chat'&&pref.memorySuggestions!==false)m.task.scope=memoryScope(t);
   // Commit the new stage before starting a billable request. A restore only reattaches.
   t.updated=Date.now();
   await dbOp('put',t);
@@ -199,21 +325,29 @@ async function run(t,m,resume=false){
         if(!m.sources.length)throw Error('必应没有返回可用来源，请换个搜索词再试。');
         paint(t);
       }
-      const result=await phase(t,m,op,'chat',m.task?.method==='chat'?null:chatBody(t),chunk=>{
+      const trace={};
+      const entries=m.task?.method==='chat'?[]:memoryEntries(t).map(x=>({...x}));
+      const filterDelta=memoryDelta();
+      const result=await phase(t,m,op,'chat',m.task?.method==='chat'?null:chatBody(t,trace),chunk=>{
         if(op.stopped||m.requestPicture)return;
-        m.text+=chunk;
+        m.text+=filterDelta(chunk);
         if(!op.frame)op.frame=setTimeout(()=>{op.frame=null;if(active.get(t.id)===op)paint(t);},75);
-      });
+      },trace);
       recordUse(t,m.task,result.usage);
       if(op.stopped)return;
       if(m.search&&!m.lookupQuery)acceptSearch(m,result);
+      const parsed=readMemoryReply(result.text||'');
       if(!m.allowDrawing||!result.drawPrompt){
-        m.text=result.text;m.state='done';return;
+        m.text=parsed.text;
+        if(!m.text.trim())throw Error('本次没有收到回复正文，请重试。');
+        m.state='done';
+        memoryCandidate(t,m,m.task.scope,entries,parsed.suggestion);
+        return;
       }
       if(pref.drawing!==cfg||pref.chatDraw===false||!canDraw())throw Error('生图设置已变更，请检查后重试。');
       m.drawing=drawingRequest(t,result.drawPrompt,cfg,style,cfg);
       if(!imageOnly(t.messages[t.messages.length-2].text))
-        m.pendingCaption=(result.drawCaption||'').trim()||(result.text||'').trim();
+        m.pendingCaption=(result.drawCaption||'').trim()||parsed.text.trim();
       m.text='';
       t.messages[t.messages.length-2].drawing=true;
       paint(t);
@@ -320,7 +454,7 @@ function open(kind,title,content){
   sheet.innerHTML=`<div class="heading"><h2>${title}</h2>${tool('close','x','关闭')}</div>${content}`;
   sheet.scrollTop=0;
 }
-async function history(){
+async function history(query='',scroll=0){
   const mode=current.mode;
   const all=(await dbOp('getAll')).filter(t=>t.mode===mode).sort((a,b)=>b.updated-a.updated);
   open('history',mode==='chat'?'聊天记录':'任务记录',`<button class="historyNew" data-act="new">${icon('plus')}${mode==='chat'?'新建对话':'新建任务'}</button>
@@ -329,14 +463,44 @@ async function history(){
     <div class="history-bottom">${mode==='chat'?row('memory','book-heart','记忆本'):''}${row('settings','settings','设置')}</div>`);
   const renderList=()=>{
     const q=$('#query').value.trim().toLowerCase();
-    $('.records').innerHTML=all.filter(t=>!q||(mode==='chat'&&profileFor(t).name.toLowerCase().includes(q))||t.search.toLowerCase().includes(q)).map(t=>
-      `<div class="record"><button data-act="select" data-id="${t.id}"><b>${esc(t.title||'新对话')}</b><small>${mode==='chat'?esc(profileFor(t).name)+' · '+(t.shared===false?'仅此对话':'共享')+' · ':''}${esc(new Date(t.updated).toLocaleString('zh-CN'))}${active.has(t.id)?' · 进行中':''}</small></button>${tool('delete','trash','删除',`data-id="${t.id}"`)}</div>`
+    $('.records').innerHTML=all.filter(t=>!q||(t.title||'').toLowerCase().includes(q)||(mode==='chat'&&profileFor(t).name.toLowerCase().includes(q))||t.search.toLowerCase().includes(q)).map(t=>
+      `<div class="record"><button data-act="select" data-id="${t.id}"><b>${esc(t.title||(mode==='chat'?'新对话':'新任务'))}</b><small>${mode==='chat'?esc(profileFor(t).name)+' · '+(t.shared===false?'仅此对话':'共享')+' · ':''}${esc(new Date(t.updated).toLocaleString('zh-CN'))}${active.has(t.id)?' · 进行中':''}</small></button>
+      ${tool('rename','pencil','重命名',`data-id="${t.id}"`)}${tool('delete','trash','删除',`data-id="${t.id}"`)}</div>`
     ).join('')||`<div class="none"><img src="listen.webp" alt=""><p>${q?'没找到相关记录':'还没有记录'}</p></div>`;
   };
+  $('#query').value=query;
   $('#query').oninput=renderList;renderList();
+  sheet.scrollTop=scroll;
+}
+function renameSheet(btn){
+  const name=isChat()?'对话':'任务',title=btn.closest('.record').querySelector('b').textContent;
+  const back=`data-query="${esc($('#query').value)}" data-scroll="${sheet.scrollTop}"`;
+  open('rename','重命名'+name,`<label>${name}名称<input id="threadTitle" maxlength="100" enterkeyhint="done" autocomplete="off" value="${esc(title)}"></label>
+    <div class="renameActions"><button data-act="history" ${back}>取消</button>
+    <button class="primary" data-act="saveRename" data-id="${btn.dataset.id}" ${back}>${icon('check')}保存</button></div>`);
+  const input=$('#threadTitle');
+  input.onkeydown=e=>{
+    if(e.isComposing)return;
+    if(e.key==='Enter')$('#sheet [data-act=saveRename]').click();
+    if(e.key==='Escape')$('#sheet [data-act=history]').click();
+  };
+  input.focus();input.select();
+}
+async function saveRename(btn){
+  const {id,query,scroll}=btn.dataset;
+  const input=$('#threadTitle'),title=input.value.trim();
+  if(!title){input.focus();return toast('名称不能为空');}
+  // Running replies write this same object again when they finish.
+  const t=cache.get(id)||await dbOp('get',id);
+  if(!t)throw Error('这条记录已不存在');
+  const before=t.title;
+  t.title=title;
+  try{await dbOp('put',t);}
+  catch(e){t.title=before;throw e;}
+  if(btn.isConnected)return history(query?title:'',Number(scroll));
 }
 function settings(){
-  open('settings','设置',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.5.0</small></div>
+  open('settings','设置',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.6.0</small></div>
     ${row('ledger','notebook','白璃的小账本','用量与费用')}
     ${row('capabilities','settings-2','底层设定',pref.chatDraw===false?'自主画图已关闭':'自主画图已开启')}
     ${row('personas','message-circle-heart','聊天人设',isChat()?profileFor(current).name:profileById(pref.defaultPersona).name)}
@@ -350,9 +514,9 @@ function settings(){
 }
 
 function aboutBaili(){
-  open('about','关于白璃',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.5.0</small></div>
+  open('about','关于白璃',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.6.0</small></div>
     <h3>免责声明</h3>
-    <p>白璃是一款独立开发的「风味 ChatGPT」安卓客户端，界面与交互设计参考了 ChatGPT。白璃并非 OpenAI 官方产品，与 OpenAI 没有隶属、合作或授权关系。</p>
+    <p>白璃是一款独立开发的「风味 ChatGPT」${isIPhone?'iPhone':'安卓'}客户端，界面与交互设计参考了 ChatGPT。白璃并非 OpenAI 官方产品，与 OpenAI 没有隶属、合作或授权关系。</p>
     <p>没有 ChatGPT 订阅也可以使用白璃。你可以自由选择兼容的 API 服务商，填写自己的接口地址、API Key 和模型名称。</p>
     <p>白璃不提供免费额度。请求会发送给你选择的服务商，实际费用和数据处理规则以该服务商为准。ChatGPT 订阅与 API 计费相互独立。</p>
     ${row('api','key-round','聊天 API')}`);
@@ -369,6 +533,11 @@ function openAPI(){
     <label>接口类型<select id="endpoint"><option value="responses">Responses</option><option value="chat/completions" ${pref.endpoint!=='responses'?'selected':''}>Chat Completions</option></select></label>
     ${modelFields()}
     <label class="check"><input id="stream" type="checkbox" ${pref.stream?'checked':''}>逐字显示回复</label>
+    <label>对话缓存标识<select id="cacheRouting">
+      <option value="auto">自动（橘子、OpenAI）</option>
+      <option value="on" ${pref.cacheRouting===true?'selected':''}>开启</option>
+      <option value="off" ${pref.cacheRouting===false?'selected':''}>关闭</option>
+    </select></label>
     ${cta('saveApi','check','保存设置')}
     ${info.hasKey?'<button class="danger" data-act="clear">移除密钥</button>':''}`);
 }
@@ -378,9 +547,10 @@ async function saveSettings(api){
   if(api){
     const base=$('#url').value.trim().replace(/\/+$/,'').replace(/\/(?:responses|chat\/completions)$/,'');
     const key=$('#key').value.trim(),endpoint=$('#endpoint').value,stream=$('#stream').checked;
+    const cacheRouting={on:true,off:false,auto:null}[$('#cacheRouting').value];
     if(!key&&!info.hasKey)return toast('请填写 API 密钥');
     info=await call('saveApi',{base,key});
-    Object.assign(pref,{endpoint,stream});
+    Object.assign(pref,{endpoint,stream,cacheRouting});
   }
   Object.assign(pref,{model,effort});remember();closeSheet();controls();paint();toast('已保存');
 }
@@ -409,8 +579,10 @@ async function handle(btn){
   const {act,id,i,j}=btn.dataset;
   switch(act){
     case 'chat':case 'work': if(act!==current.mode)return switchTo(act);break;
-    case 'history':return history();
+    case 'history':return history(btn.dataset.query,Number(btn.dataset.scroll)||0);
     case 'select':return switchTo(current.mode,id);
+    case 'rename':return renameSheet(btn);
+    case 'saveRename':return saveRename(btn);
     case 'new':
       await switchTo(current.mode,null,true);
       draft.focus();
@@ -459,6 +631,11 @@ async function handle(btn){
       return send(btn.dataset.retry==='1',query);
     }
     case 'webSearch':return toggleSearch();
+    case 'webLink':{
+      const url=webUrl(btn.dataset.url);
+      if(!url)return toast('无效的网页链接');
+      return call('openSource',{url});
+    }
     case 'source':return call('openSource',{url:current.messages[i].sources[j].url});
     case 'image':case 'camera':case 'document':return pickAttachment(act);
     case 'remove':case 'removeDocument':attachmentDraft(current).splice(Number(j),1);syncDraft();break;
@@ -488,6 +665,7 @@ async function handle(btn){
     case 'removePersona':return removePersona(id);
     case 'deletePersona':return deletePersona(id);
     case 'memory':return memory();
+    case 'dismissMemory':case 'acceptMemory':case 'editOffer':case 'saveOffer':return handleOffer(act,i);
     case 'saveMemory':return saveMemory();
     case 'pair':return pairSheet();
     case 'scan':case 'scanAlbum':case 'manual':{
@@ -507,7 +685,12 @@ async function handle(btn){
     case 'forget':info=await call('unpair');closeSheet();controls();paint();break;
     case 'send':return send();
     case 'retry':return send(true);
-    case 'copy':await call('copy',{text:current.messages[i].text});toast('已复制');break;
+    case 'copy':return copyMessage(current.messages[i].text);
+    case 'copyParts':return copySheet(current.messages[i].text);
+    case 'copyBlock':{
+      const block=btn.nextElementSibling;
+      return copyMessage(block.matches('pre')?block.textContent:block.innerText.trim());
+    }
     case 'download':{
       const m=current.messages[i],f=m.files[j];
       if(!info.pc)return pairSheet();
@@ -517,10 +700,18 @@ async function handle(btn){
     case 'close':closeSheet();break;
   }
 }
+feed.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.repeat&&e.target.matches('[data-act=webLink]'))e.target.click();
+});
 document.addEventListener('click',e=>{
   if(e.target===veil)return closeSheet();
   const btn=e.target.closest('[data-act]');
   if(!btn||!current)return;
+  if(btn.dataset.act==='webLink'){
+    e.preventDefault();
+    const selection=window.getSelection();
+    if(selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0).intersectsNode(btn))return;
+  }
   if(btn.dataset.act==='zoom'&&modal==='zoom')return closeSheet();
   if(btn.dataset.wait)return;
   // The send control becomes a stop button while a request runs.
