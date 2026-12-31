@@ -68,6 +68,10 @@ input:focus,select:focus,textarea:focus{outline:solid 1px var(--accent)}
 #webSearch svg{width:20px;height:20px}
 #webSearch[aria-pressed=true],#searchHint{color:var(--accent)}
 #searchHint{display:flex;align-items:center;gap:7px;font-size:14px;padding-left:7px}
+#searchHint[data-mode=auto],#searchHint[data-mode=off]{color:var(--sub);font-size:13px}
+#searchHint svg{width:16px;height:16px}
+#searchHint[data-mode=auto] svg,#searchHint[data-mode=auto] button{color:var(--accent)}
+#searchHint[data-mode=off] svg{opacity:.55}
 #searchHint button{margin-left:auto;min-height:38px;font-size:13px;padding:0 5px;color:var(--sub)}
 .sourceNote{font-size:14px;color:var(--sub)}
 .sources button{display:flex;width:100%;justify-content:start;text-align:left;padding:5px 0;color:var(--accent);font-size:14px}

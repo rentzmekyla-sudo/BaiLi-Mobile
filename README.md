@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-1.6.0.apk"><strong>安卓稳定版 · v1.6.0</strong></a> ·
-  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.2"><strong>试用安卓 1.7 预览版 5.2</strong></a> ·
+  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.5"><strong>试用安卓 1.7 预览版 5.5</strong></a> ·
   <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-Assistant-1.0.1.zip">白璃手机助手</a>
 </p>
 
@@ -29,11 +29,23 @@
 2. 运行 `plugin/安装插件.cmd`，按[插件说明](plugin/README.md)完成安装，在 Codex 中说「打开白璃手机助手」。也可以直接运行 `pc/启动白璃.cmd` 打开配对页。
 3. 手机与电脑接入同一局域网，在配对页选择与手机同网段的地址并生成配对码，打开手机的 **工作 → 配对电脑** 扫码。工作任务使用电脑端 Codex 的登录和模型配置。
 
-## 试用 1.7 预览版 5.2
+## 试用 1.7 预览版 5.5
 
-[下载预览版 APK](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.7.0-preview5.2/BaiLi-Mobile-1.7.0-preview5.2.apk) · [查看更新说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.2) · [稳定版说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.6.0)
+[下载预览版 APK](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.7.0-preview5.5/BaiLi-Mobile-1.7.0-preview5.5.apk) · [查看更新说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.5) · [开发与验证说明](docs/1.7.0-preview5.5.md) · [稳定版说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.6.0)
 
 预览版与稳定版使用同一包名和签名，安装后会覆盖原版本。安卓通常不允许直接覆盖降级。希望继续使用稳定版的用户请选上方的 v1.6.0。
+
+### 修改成图和全屏查看
+
+点成图打开全屏，可以双击局部放大、双指缩放、拖动查看，或用加减按钮调整。点倍率还原。
+
+- **修改这张**：在成图下方或全屏里点「修改这张」，输入修改要求，核对底图和接收服务后确认。原图会交给生图服务，结果另存为新图。需要服务和模型支持图片编辑，可能产生费用，未指定的细节也可能变化。
+- **接着聊着改**：允许白璃自主画图时，紧接着成图说“把裙子换成蓝色”。看到「修改上一张」缩略图后，点发送即提交修改；点「只发文字」可以取消带图。白璃主动提出的建议需要另外确认。
+- **再画一张**：复用描述重新创作，适合想看不同版本时使用。
+
+### 按需联网
+
+在 **设置 → 底层设定** 里控制「允许白璃按需联网」。模型可以根据问题选择是否搜索，追问时也能参考上一轮来源。点「本次不联网」可跳过一次，也可以关闭自动联网后手动搜索。使用必应前会让你确认搜索词。联网需要接口支持，可能额外计费。
 
 ### 人设图库和成图回看
 

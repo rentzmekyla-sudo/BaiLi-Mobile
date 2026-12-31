@@ -66,7 +66,7 @@ function followupDrawing(t,text){
   if(brief.length>50||!(tryAgain.test(brief)||usePrevious.test(brief)||/^(?:那就|直接|继续|开始|再)(?:画吧|画一张|画出来吧|生成吧|画)$/.test(brief)))return false;
   for(const m of t.messages.slice(-6).reverse()){
     if(m.role!=='assistant')continue;
-    if(m.drawing)return m.drawing.description||m.drawing.prompt;
+    if(m.drawing)return m.drawing.editId&&m.state!=='done'?false:redrawDescription(t,m.drawing);
     if(m.state!=='done'||!/(?:绘画|画图|绘图|插画|生图|画风|画面|提示词|生成图片|创建图片|立绘)/.test(m.text))break;
     const block=md.parse(m.text,[]).find(x=>x.type==='blockquote_open'||x.type==='fence');
     if(!block?.map)continue;
@@ -333,20 +333,49 @@ async function submitDrawing(prompt,options,style,fromChat=false,choice='auto'){
 function drawingHTML(m,i){
   const ready=isDrawingFile(m.file);
   const auth=!ready&&/\b(401|403)\b/.test(m.error||'');
-  return `<small class="artMeta">${icon('image-plus')}${esc(m.drawing.model)}${m.drawing.size?' · '+esc(m.drawing.size.replace('x',' × ')):''}${m.drawing.refLabel?' · 参考 '+esc(m.drawing.refLabel):''}</small>
+  return `<small class="artMeta">${icon(m.drawing.editId?'pen-line':'image-plus')}${esc(m.drawing.model)}${m.drawing.size?' · '+esc(m.drawing.size.replace('x',' × ')):''}${m.drawing.editId?' · 原图修改':m.drawing.refLabel?' · 参考 '+esc(m.drawing.refLabel):''}</small>
   ${ready?`<button class="artThumb" data-i="${i}" data-act="viewArt" title="查看原图"><img src="/generated/${m.file}" alt="生成的图片"></button>`:''}
   ${m.omittedFile?'<small class="reviewStatus">备份未包含原图</small><p>'+esc(m.drawing.description||m.drawing.prompt)+'</p>':''}
   ${(ready||m.omittedFile)&&m.text?`<div class="prose artCaption">${md.render(m.text)}</div>`:''}
-  ${m.state!=='running'?`<div class="artTools">
+  ${m.state!=='running'?`<div class="artTools${ready?' artReady':''}">
     ${reviewButton(m,i)}
+    ${editArtButton(m,i)}
     ${ready?`<button data-act="saveArtFile" data-i="${i}">${icon('download')}保存原图</button>`:''}
-    ${auth?`<button data-act="fixArt" data-i="${i}">${icon('key-round')}设置 PicPi</button>`:''}
-    <button data-act="redraw" data-i="${i}">${icon('rotate-ccw')}${ready?'再画一张':m.omittedFile?'查看提示词':'编辑重试'}</button></div>`:''}`;
+    ${auth?`<button data-act="${m.drawing.editId?'artConfig':'fixArt'}" data-i="${i}">${icon('key-round')}设置 PicPi</button>`:''}
+    ${!ready&&m.drawing.editId&&!m.omittedFile?`<button data-act="retryEdit" data-i="${i}">${icon('rotate-ccw')}重新修改</button>`:
+      `<button data-act="redraw" data-i="${i}">${icon('rotate-ccw')}${ready?'再画一张':m.omittedFile?'查看提示词':'编辑重试'}</button>`}</div>`:''}`;
 }
 function viewDrawing(i){
   const m=current.messages[i];
-  if(!isDrawingFile(m.file))return;
-  open('zoom','图片',`<img src="/generated/${m.file}" class="preview" alt="生成的图片">
-    ${reviewButton(m,i)}
-    <button class="primary" data-act="saveArtFile" data-i="${i}">${icon('download')}保存原图</button>`);
+  if(!isDrawingFile(m?.file))return;
+  open('zoom','原图',`<div class="artStage">
+      <img alt="生成的图片" draggable="false" hidden>
+      <span role="status">正在加载原图…</span>
+    </div>
+    <div class="artZoomHint" hidden></div>
+    <div class="artViewerActions">
+      ${reviewButton(m,i)}
+      ${editArtButton(m,i)}
+      <button class="primary" data-act="saveArtFile" data-i="${i}">${icon('download')}保存原图</button>
+    </div>`);
+  sheet.classList.add('artViewer');
+  const heading=sheet.querySelector('.heading');
+  heading.querySelector('h2').insertAdjacentHTML('afterend',`<div class="artZoomBar" role="group" aria-label="图片缩放" hidden>
+    <button aria-label="缩小">−</button>
+    <button aria-label="还原全图" title="还原全图">1×</button>
+    <button aria-label="放大">${icon('plus')}</button>
+  </div>`);
+  const stage=sheet.querySelector('.artStage'),img=stage.querySelector('img');
+  img.onerror=()=>{
+    if(!stage.isConnected)return;
+    stage.querySelector('span').textContent='原图已丢失或无法打开';
+    sheet.querySelector('.artViewerActions').hidden=true;
+  };
+  img.onload=()=>{
+    if(!stage.isConnected)return;
+    stage.querySelector('span').hidden=true;
+    img.hidden=false;
+    attachArtZoom(stage,img);
+  };
+  img.src='/generated/'+m.file;
 }

@@ -66,7 +66,7 @@ function renderReviewDraft(search,draw){
   }
   const pending=reviewForTurn(current,draft.value.trim(),search,draw);
   const key=reviewDraft.messageId+':'+!!pending;
-  if(box.dataset.key===key)return;
+  if(box.dataset.key===key){box.hidden=false;return;}
   box.dataset.key=key;
   box.hidden=false;
   box.innerHTML='<img src="/generated/'+reviewDraft.file+'" alt="选中的成图">'+

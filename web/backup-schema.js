@@ -181,6 +181,10 @@ const backupSchema=(()=>{
       if(m.speaker!=null)out.speaker=text(m.speaker,24);
       if(m.drawing){
         out.drawing=drawing(m.drawing,person);
+        if(m.drawing.editId!=null){
+          check(drawings.has(m.drawing.editId)&&!m.drawing.refId,'修改底图');
+          out.drawing.editId=m.drawing.editId;
+        }
         generated(m,out,options);
         if(out.state==='done')drawings.add(out.messageId);
       }else check(!m.file&&!m.omittedFile,'成图来源');

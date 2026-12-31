@@ -155,7 +155,7 @@ const backup=(()=>{
     }
     require(files.size===stats.images&&kept===stats.refs);
     const summary={...stats,full,ledger,created,missing,omitted,examples};
-    const manifest={version:1,app:'1.7.0-preview5.2',summary,settings,ids};
+    const manifest={version:1,app:'1.7.0-preview5.5',summary,settings,ids};
     await entry('manifest.json',manifest);
     const entries=ids.length+files.size+kept+1;
     const estimate=bytes+entries*72+Math.ceil(bytes/262144)*16+96;

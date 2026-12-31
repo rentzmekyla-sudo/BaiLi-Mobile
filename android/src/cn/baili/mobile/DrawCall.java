@@ -6,7 +6,7 @@ import java.io.StringReader;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Accumulates one drawing or gallery tool call. Never dispatch an intermediate event. */
+/** Accumulates one app tool call. Never dispatch an intermediate event. */
 final class DrawCall {
     private static final int MAX_ARGUMENTS = 32768;
     private final StringBuilder fragments = new StringBuilder();
@@ -28,7 +28,8 @@ final class DrawCall {
         chat = isChat;
         if (!source.isNull("name")) {
             Object name = source.opt("name");
-            if (!"draw_image".equals(name) && !"view_reference".equals(name)) invalid = true;
+            if (!"draw_image".equals(name) && !"edit_image".equals(name)
+                    && !"view_reference".equals(name) && !"search_web".equals(name)) invalid = true;
             else toolName = same(toolName, (String) name);
         }
     }
@@ -187,6 +188,18 @@ final class DrawCall {
         try (JsonReader reader = new JsonReader(new StringReader(raw))) {
             String prompt = null, caption = null, reference = null;
             reader.beginObject();
+            boolean edit = "edit_image".equals(toolName);
+            if (edit || "search_web".equals(toolName)) {
+                // Only the app may choose the source image. Reject even optional draw fields.
+                String key = edit ? "prompt" : "query";
+                if (!reader.hasNext() || !key.equals(reader.nextName()) || reader.peek() != JsonToken.STRING)
+                    return null;
+                String value = clean(reader.nextString(), edit ? 4000 : 500);
+                if (value == null || value.isEmpty() || reader.hasNext()) return null;
+                reader.endObject();
+                if (reader.peek() != JsonToken.END_DOCUMENT) return null;
+                return new JSONObject().put(edit ? "editPrompt" : "searchQuery", value);
+            }
             while (reader.hasNext()) {
                 String name = reader.nextName();
                 if ("reference_id".equals(name) && reference == null) {

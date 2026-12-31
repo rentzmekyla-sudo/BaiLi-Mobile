@@ -233,13 +233,23 @@ final class ChatReply {
         }
         JSONObject result = tool.result();
         if (text.length() == 0 && result == null) {
-            if (tool.seen()) throw new ClientProblem("看图或绘画请求不完整，请重新选择图片或重试。");
+            if (tool.seen()) throw new ClientProblem("工具调用不完整或包含多项操作，请重新提问。");
             throw new ClientProblem("没有收到文字回复，请核对模型名称和接口格式。");
         }
         if (pending.length() > 0) onDelta.accept(pending.toString());
         if (result == null) result = new JSONObject();
         result.put("text", text.toString());
         sources.attach(result);
+        // A response that has already searched must not launch another tool.
+        if (result.optBoolean("searched") && tool.seen()) {
+            if (text.length() == 0) throw new ClientProblem("已执行搜索，未收到完整的文字回复。");
+            result.remove("searchQuery");
+            result.remove("editPrompt");
+            result.remove("drawPrompt");
+            result.remove("drawCaption");
+            result.remove("drawRefId");
+            result.remove("viewRefId");
+        }
         return usage.attach(result);
     }
 

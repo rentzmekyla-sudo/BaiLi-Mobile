@@ -83,16 +83,26 @@ final class Generated {
         return ext;
     }
 
+    File original(String name, BitmapFactory.Options options) throws ClientProblem {
+        try {
+            File image = resolve(name);
+            if (!image.isFile() || image.length() == 0)
+                throw new ClientProblem("这张成图已丢失或无法读取，请重新选择。");
+            if (image.length() > MAX) throw new ClientProblem("单张原图不能超过 12 MB。");
+            String ext = inspect(image, options);
+            if (!name.endsWith("." + ext)) throw new ClientProblem("成图格式不符，请重新选择。");
+            return image;
+        } catch (IOException | RuntimeException e) {
+            throw new ClientProblem("无法读取这张成图，请重新选择。");
+        }
+    }
+
     JSONObject preview(Connection request, String name) throws Exception {
         Bitmap source = null, preview = null;
         try {
             if (request.cancelled) throw new ClientProblem("已取消");
-            File image = resolve(name);
-            if (!image.isFile() || image.length() == 0 || image.length() > MAX)
-                throw new ClientProblem("这张成图已丢失或无法读取，请重新选择。");
             BitmapFactory.Options options = new BitmapFactory.Options();
-            String ext = inspect(image, options);
-            if (!name.endsWith("." + ext)) throw new ClientProblem("成图格式不符，请重新选择。");
+            File image = original(name, options);
             options.inJustDecodeBounds = false;
             int edge = Math.max(options.outWidth, options.outHeight);
             options.inSampleSize = 1;
@@ -126,7 +136,7 @@ final class Generated {
                         Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)).put("size", bytes.size());
             }
             throw new ClientProblem("回看图片压缩后仍超过 1 MiB，请换一张。");
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             throw new ClientProblem("无法读取这张成图，请重新选择。");
         } catch (OutOfMemoryError e) {
             throw new ClientProblem("手机可用内存不足，请稍后重新选择成图。");
