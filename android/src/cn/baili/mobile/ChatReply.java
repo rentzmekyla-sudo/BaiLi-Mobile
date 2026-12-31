@@ -24,7 +24,7 @@ final class ChatReply {
     private final Consumer<String> onDelta;
     private final Runnable stopTail;
     private final StringBuilder pending = new StringBuilder();
-    private final DrawCall drawing = new DrawCall();
+    private final DrawCall tool = new DrawCall();
     private final SearchSources sources = new SearchSources();
     private final Usage usage = new Usage();
     private long lastFlush = 0;
@@ -120,7 +120,7 @@ final class ChatReply {
     private boolean event(JSONObject msg) throws Exception {
         String type = msg.optString("type");
         boolean finished = terminal(msg, true);
-        drawing.event(msg);
+        tool.event(msg);
         sources.accept(msg);
         if (finished || usageRecord(msg)) usage.accept(msg, !type.startsWith("response."));
         else usage.model(msg);
@@ -226,14 +226,14 @@ final class ChatReply {
         if (!streaming && json.length() > 0) {
             JSONObject result = parse(json.toString());
             terminal(result, false);
-            drawing.whole(result);
+            tool.whole(result);
             sources.accept(result);
             usage.accept(result);
             text.append(whole(result));
         }
-        JSONObject result = drawing.result();
+        JSONObject result = tool.result();
         if (text.length() == 0 && result == null) {
-            if (drawing.seen()) throw new ClientProblem("未收到完整有效的绘画请求，请重试或点「画图」。");
+            if (tool.seen()) throw new ClientProblem("看图或绘画请求不完整，请重新选择图片或重试。");
             throw new ClientProblem("没有收到文字回复，请核对模型名称和接口格式。");
         }
         if (pending.length() > 0) onDelta.accept(pending.toString());

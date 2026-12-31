@@ -4,9 +4,9 @@
 <p align="center">用自己的 API Key，在安卓手机上聊天、读文件、画图，也可以连接电脑上的 Codex。</p>
 
 <p align="center">
-  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-1.6.0.apk"><strong>下载安卓 APK · v1.6.0</strong></a> ·
-  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-Assistant-1.0.1.zip"><strong>下载白璃手机助手</strong></a> ·
-  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.6.0">发布说明</a>
+  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-1.6.0.apk"><strong>安卓稳定版 · v1.6.0</strong></a> ·
+  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.2"><strong>试用安卓 1.7 预览版 5.2</strong></a> ·
+  <a href="https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.6.0/BaiLi-Mobile-Assistant-1.0.1.zip">白璃手机助手</a>
 </p>
 
 ## 免责声明
@@ -28,6 +28,34 @@
 1. 在 Windows 上安装 Node.js 22 或更新版本，确认电脑上的 Codex 可以正常使用。
 2. 运行 `plugin/安装插件.cmd`，按[插件说明](plugin/README.md)完成安装，在 Codex 中说「打开白璃手机助手」。也可以直接运行 `pc/启动白璃.cmd` 打开配对页。
 3. 手机与电脑接入同一局域网，在配对页选择与手机同网段的地址并生成配对码，打开手机的 **工作 → 配对电脑** 扫码。工作任务使用电脑端 Codex 的登录和模型配置。
+
+## 试用 1.7 预览版 5.2
+
+[下载预览版 APK](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.7.0-preview5.2/BaiLi-Mobile-1.7.0-preview5.2.apk) · [查看更新说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.7.0-preview5.2) · [稳定版说明](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/tag/v1.6.0)
+
+预览版与稳定版使用同一包名和签名，安装后会覆盖原版本。安卓通常不允许直接覆盖降级。希望继续使用稳定版的用户请选上方的 v1.6.0。
+
+### 人设图库和成图回看
+
+在聊天中打开 **设置 → 人设图库**，可添加、替换、改名或移除图片，每个人设最多 12 张。白璃自带白裙立绘、Q 版、三视图和古装，其他人设可以单独选用。编辑完成后点「保存图库」。
+
+- **选参考图画画**：每次使用一张。相册新增或替换的图片默认关闭「智能生图选用」和「允许聊天查看」。你也可以手动指定一张给生图服务。
+- **让模型查看人设图**：开启按需查看后，聊天模型可读到获准图片的名称和用途。需要看图时，应用会向聊天服务再发一次带图请求，可能单独计费。需要模型支持工具调用和图片输入。
+- **讨论刚画好的图**：在成图下点「让白璃看看」，确认输入框里的缩略图后再发问。图片随这条消息发给聊天服务，发送前可移除。默认手动，在 **设置 → 生图设置 → 成图回看** 可切换为「自动一次」或关闭。
+
+### 聊天表情
+
+点聊天输入框旁的 **＋ → 表情包**，可从 16 张表情中选一张发送。在 **设置 → 白璃表情包** 可切换「自然」「活泼」「关闭」。对白璃说「发张委屈表情包」会直接显示内置图片，不请求聊天或生图服务。手动发送表情参与聊天时，仍会正常请求聊天服务。
+
+[预览全部表情](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.7.0-preview5.2/BaiLi-Stickers-Preview-preview5.2.png) · [下载 16 张透明 PNG](https://github.com/rentzmekyla-sudo/BaiLi-Mobile/releases/download/v1.7.0-preview5.2/BaiLi-Stickers-16-preview5.2.zip)
+
+### 换机备份
+
+在 **设置 → 数据与备份** 导出加密的 `.baili` 文件。完整备份带上聊天、人设、记忆、成图、人设图、照片和 PDF，其他文档只保留已提取的文字。精简备份保留文字、内置人设图和表情。小账本可选。请将口令和文件分开保管，口令遗失无法找回。
+
+在尚无个人资料的新机上选择「从文件恢复」，先核对内容和数量再确认。接口地址、密钥、电脑配对和工作任务不随备份迁移。**两台安卓真机之间的迁移仍待验证。** 请保留旧手机上的资料，直到确认新机的记录、记忆和图片都能打开。
+
+本版也修复了部分旧版安卓 WebView 中自己发出的消息显示在左侧的问题。
 
 ## 记忆本
 
@@ -74,6 +102,7 @@
 
 ## 第三方组件
 
+- 白璃聊天表情取自 bschili 的 [codex-dragon-pet](https://github.com/bschili/codex-dragon-pet) 透明立绘（16 张，转为 WebP）。第 2 张「委屈」在原图基础上局部改绘，整套表情沿用原 [MIT 许可](web/expressions-LICENSE.txt)。
 - [ZXing Core 3.5.3](android/lib/LICENSE-ZXing.txt) 用于识别二维码。
 - [markdown-it](web/markdown-it-LICENSE.txt) 用于渲染聊天内容。
 - Lucide 提供[手机端图标](web/Lucide-LICENSE.txt)和[电脑端图标](pc/vendor/LICENSE)。

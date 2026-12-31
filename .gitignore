@@ -4,6 +4,7 @@
 **/keys/
 **/node_modules/
 *.apk
+*.baili
 *.aab
 *.zip
 *.idsig

@@ -51,8 +51,11 @@ public final class MainActivity extends Activity {
     private WebView page;
     private Vault vault;
     private Generated generated;
+    private BackupFiles backups;
+    private char[] backupKey;
     private static final int IMAGE = 101, SCAN = 102, QR_CAMERA = 103, SAVE = 104, SAVE_IMAGE = 105,
-            PHOTO = 106, DOCUMENT = 107, PHOTO_PERMISSION = 108, SAVE_TEXT = 110;
+            PHOTO = 106, DOCUMENT = 107, PHOTO_PERMISSION = 108, SAVE_TEXT = 110,
+            OPEN_BACKUP = 111, SAVE_BACKUP = 112;
     private static final int PHOTO_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION
             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     // A plain text clip uses UTF-16 in Binder's shared 1 MiB transaction buffer.
@@ -70,6 +73,7 @@ public final class MainActivity extends Activity {
         BackgroundTasks.init(this);
         vault = new Vault(this);
         generated = new Generated(this);
+        backups = new BackupFiles(this, generated);
         page = new WebView(this);
         page.setBackgroundColor(0xfffbfaff);
         page.setImportantForAutofill(WebView.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -95,6 +99,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         bridge.clearText();
+        clearBackupKey();
         textToSave = null;
         discardCapture();
         for (Connection conn : active.values()) aborts.execute(conn::cancel);
@@ -240,10 +245,14 @@ public final class MainActivity extends Activity {
             ChatUpload upload = uploads.get(id);
             try {
                 if (upload == null) {
-                    if (chunk.length() > 1024 || last || active.containsKey(id)) return;
+                    if (last || active.containsKey(id)) return;
+                    if (chunk.length() > 16 * 1024) {
+                        fail(id, "消息头过长，请检查聊天服务地址。");
+                        return;
+                    }
                     JSONObject header = new JSONObject(chunk);
                     ChatUpload pending = new ChatUpload(getCacheDir(), header.getString("endpoint"),
-                            header.getBoolean("stream"));
+                            header.getBoolean("stream"), header.optString("expectedBase", null));
                     uploads.put(id, pending);
                     uploadKeys.put(id, header.optString("task",""));
                     if (destroyed) {
@@ -397,11 +406,31 @@ public final class MainActivity extends Activity {
                 BackgroundTasks.ack(params.optString("key"));
                 success(id);
                 break;
-            case "info": async(id, conn -> vault.info()); break;
+            case "info": async(id, conn -> vault.info().put("backupPending", backups.pending())); break;
+            case "backup":
+                if (BackgroundTasks.busy() && "idle".equals(params.optString("action"))) {
+                    fail(id, "请等后台任务完成后再备份或恢复。");
+                } else if ("idle".equals(params.optString("action"))) success(id);
+                else async(id, conn -> backups.perform(params));
+                break;
+            case "backupChoose":
+            case "backupSave":
+                if (pickerId != null || BackgroundTasks.busy()) {
+                    fail(id, "请先完成当前选择或后台任务。");
+                    return;
+                }
+                if ("backupSave".equals(method)) {
+                    try { backupKey = BackupFiles.exportKey(params); }
+                    catch (Exception invalid) { fail(id, "请重新输入备份口令。"); return; }
+                }
+                pickerId = id;
+                pick(backupKey == null ? OPEN_BACKUP : SAVE_BACKUP, params);
+                break;
             case "orangeUsage": async(id, Connection::orangeUsage); break;
             case "saveApi": async(id, conn -> vault.saveApi(params)); break;
             case "saveImageApi": async(id, conn -> vault.saveImageApi(params)); break;
             case "generate": async(id, conn -> conn.generate(params, generated)); break;
+            case "previewGenerated": async(id, conn -> generated.preview(conn, params.optString("file"))); break;
             case "deleteGenerated": async(id, conn -> generated.delete(params.optString("file"))); break;
             case "chat": chat(id, params, null); break;
             case "webLookup": async(id, conn -> WebLookup.search(conn, params.optString("query"))); break;
@@ -509,7 +538,13 @@ public final class MainActivity extends Activity {
         success(id);
     }
 
+    private void clearBackupKey() {
+        if (backupKey != null) java.util.Arrays.fill(backupKey, '\0');
+        backupKey = null;
+    }
+
     private void endPicker(String reason) {
+        clearBackupKey();
         discardCapture();
         if (pickerId != null) fail(pickerId, reason);
         pickerId = null;
@@ -554,6 +589,13 @@ public final class MainActivity extends Activity {
             } else if (action == DOCUMENT) {
                 intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pickerLimit > 1);
+            } else if (action == OPEN_BACKUP || action == SAVE_BACKUP) {
+                intent = new Intent(action == OPEN_BACKUP ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                        .setType(action == OPEN_BACKUP ? "*/*" : "application/octet-stream");
+                if (action == SAVE_BACKUP) intent.putExtra(Intent.EXTRA_TITLE,
+                        "白璃-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT)
+                                .format(new java.util.Date()) + ".baili");
             } else if (action == SAVE_TEXT) {
                 intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .putExtra(Intent.EXTRA_TITLE, "白璃文字.txt").setType("text/plain");
@@ -629,9 +671,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if ((requestCode < IMAGE || requestCode > DOCUMENT) && requestCode != SAVE_TEXT) return;
+        if ((requestCode < IMAGE || requestCode > DOCUMENT) && requestCode != SAVE_TEXT &&
+                requestCode != OPEN_BACKUP && requestCode != SAVE_BACKUP) return;
         if (pickerId == null) return;
         if ((requestCode == SAVE_TEXT) != (textToSave != null)) return;
+        if ((requestCode == SAVE_BACKUP) != (backupKey != null)) return;
         if (requestCode == QR_CAMERA) {
             if (resultCode == RESULT_FIRST_USER) {
                 pick(SCAN, new JSONObject());
@@ -677,6 +721,17 @@ public final class MainActivity extends Activity {
         }
         pickerId = null;
         downloadPath = null;
+        if (requestCode == OPEN_BACKUP) {
+            backups.select(uri);
+            success(id);
+            return;
+        }
+        if (requestCode == SAVE_BACKUP) {
+            char[] key = backupKey;
+            backupKey = null;
+            async(id, conn -> backups.save(uri, key));
+            return;
+        }
         if (requestCode == SAVE_TEXT) {
             List<String> parts = textToSave;
             textToSave = null;

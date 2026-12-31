@@ -186,14 +186,18 @@ function msgHTML(m,i,t){
   if(!own&&m.drawing)body=drawingHTML(m,i);
   return `<article class="${own?'mine':'theirs'}" data-index="${i}">
     ${own?'':`<div class="by"><img src="${profilePic(t)}" alt="">${esc(m.speaker||profileFor(t).name)} <time>${new Date(m.time).toTimeString().slice(0,5)}</time></div>`}
+    ${m.reviewId?'<small class="reviewStatus">'+icon('eye')+'成图回看</small>':m.reviewTextOnly?'<small class="reviewStatus">已改为仅发文字</small>':''}
+    ${m.galleryId?'<small class="reviewStatus">'+icon('eye')+'人设图库 · '+esc(m.galleryLabel)+'</small>':''}
+    ${m.omittedAttachments?'<small class="reviewStatus">备份未包含 '+esc(m.omittedAttachments)+' 个附件</small>':''}
     ${messageAttachments(m,i)}${body}${files}${searchResult(m,i)}
+    ${t.mode==='chat'&&!busy&&!err?stickerHTML(m.sticker):''}
     ${busy&&!m.text?`<div class="pulse">${icon('loader-circle')}${m.drawing?'正在画图':m.search?'正在联网查证':m.job?'电脑正在处理':'正在思考'}…</div>`:''}
     ${err?`<p class="error">${esc(err)}</p>`:''}
     ${!own&&!busy?memoryOfferHTML(t,m,i):''}
-    ${!busy&&(!own||m.text?.length>200)?`<div class="msg-tools">${m.text?tool('copy','copy','复制整条消息',`data-i="${i}"`):''}
+    ${!busy&&!m.localSticker&&(!own||m.text?.length>200)?`<div class="msg-tools">${m.text?tool('copy','copy','复制整条消息',`data-i="${i}"`):''}
       ${m.text?.length>200?`<button data-act="copyParts" data-i="${i}">${icon('file-text')}分段复制</button>`:''}
       ${hasPrompt?`<button class="quoteArt" data-act="quoteArt">${icon('image-plus')}用这段画图</button>`:''}
-      ${canRetry?`<button data-act="retry">${icon('refresh-cw')}${m.state==='offline'?'恢复进度':'重试'}</button>`:''}</div>`:''}
+      ${canRetry?reviewActions(m,t):''}</div>`:''}
   </article>`;
 }
 function paint(t=current,full=false,force=false){
@@ -218,12 +222,17 @@ function updateControls(){
   $('#webSearch').setAttribute('aria-pressed',String(search));
   $('#searchHint').hidden=!search||busy;
   const draw=!busy&&!search&&chatDrawing(current,draft.value.trim());
+  renderReviewDraft(search,draw);
+  renderGalleryDraft(search,draw);
   $('#artIntent').hidden=!draw;
-  if(draw)$('#artIntentLabel').textContent='生成一张 · '+artStyles[pref.artStyle.preset][0];
+  if(draw){
+    const ref=forPortrait(profileFor(current),typeof draw==='string'?draw:draft.value);
+    $('#artIntentLabel').textContent='生成一张 · '+(ref?'参考 '+ref.label:artStyles[pref.artStyle.preset][0]);
+  }
   go.innerHTML=icon(busy?'square':draw?'image-plus':'arrow-up');
   go.title=busy?'停止':draw?'生成一张':'发送'; go.setAttribute('aria-label',go.title);
-  go.disabled=!busy&&(loadingAttachment.has(current)||(!draft.value.trim()&&!hasAttachments(current)));
-  $('#draw').hidden=!isChat()||hasAttachments(current)||loadingAttachment.has(current);
+  go.disabled=!busy&&(loadingAttachment.has(current)||(!draft.value.trim()&&!hasAttachments(current)&&!stickerDrafts.has(current)));
+  $('#draw').hidden=!isChat()||hasAttachments(current)||stickerDrafts.has(current)||loadingAttachment.has(current);
 }
 function controls(){
   showContext();
@@ -241,10 +250,13 @@ function controls(){
 function syncDraft(){
   draft.style.height='auto'; draft.style.height=draft.scrollHeight+'px';
   renderAttachments();
+  renderStickerDraft();
   updateControls();
 }
 
 async function switchTo(mode,id,reset=false,roleId){
+  resetReview();
+  resetGallery();
   if(current) drafts.set(current.id,draft.value);
   const target=id||pref[mode];
   let t=reset?null:cache.get(target);
@@ -293,26 +305,52 @@ function acknowledge(task){
 }
 async function phase(t,m,op,method,params,delta,trace){
   const old=m.task;
-  if(old?.method===method){
+  if(old?.method===method&&(method!=='chat'||params==null)){
     const watch=call('watchTask',{key:old.key},delta);
     op.id=watch.id;
     return watch;
   }
   const key=t.id+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
   m.task={key,method,model:params.body?.model||params.model,time:Date.now(),trace};
-  if(method==='chat'&&pref.memorySuggestions!==false)m.task.scope=memoryScope(t);
+  if(method==='chat'&&!m.reviewId&&!m.galleryId&&pref.memorySuggestions!==false)m.task.scope=memoryScope(t);
   // Commit the new stage before starting a billable request. A restore only reattaches.
   t.updated=Date.now();
   await dbOp('put',t);
   acknowledge(old);
   if(op.stopped)throw Error('已取消');
+  if(m.reviewId)checkReview(t,op.review);
+  if(m.galleryId)chatGalleryItem(t,op.gallery,m.galleryId);
+  else if(op.catalog?.length||m.drawing?.refId)checkGallery(t,op.gallery);
+  if(m.drawing?.refId&&op.gallery.imageBase!==info.imageBase)throw Error('生图服务已更改，请重新选择。');
   const request=call(method,params,delta,key);
   op.id=request.id;
   return request;
 }
-async function run(t,m,resume=false){
+// A gallery lookup and its visual answer are separate billable chat requests.
+// Only a restored task is watched; never submit its input a second time.
+async function chatPhase(t,m,op,watch){
+  const trace={},filterDelta=memoryDelta();
+  let params=null;
+  if(!watch){
+    const preview=m.galleryId?await prepareGallery(t,m,op):m.reviewId?await prepareReview(t,op):null;
+    if(op.stopped)throw Error('已取消');
+    params=chatBody(t,trace,preview,op.catalog);
+    if(m.reviewId)params.expectedBase=op.review.base;
+    else if(m.galleryId||op.catalog.length)params.expectedBase=op.gallery.base;
+  }
+  const result=await phase(t,m,op,'chat',params,chunk=>{
+    if(op.stopped||m.requestPicture)return;
+    m.text+=filterDelta(chunk);
+    if(!op.frame)op.frame=setTimeout(()=>{op.frame=null;if(active.get(t.id)===op)paint(t);},75);
+  },trace);
+  recordUse(t,m.task,result.usage);
+  return result;
+}
+async function run(t,m,resume=false,review=null,pick=null){
   if(active.has(t.id))return;
-  const op={};active.set(t.id,op);
+  const op={review,gallery:pick?.ctx||(!resume&&t.mode==='chat'?galleryContext(t):null)};
+  active.set(t.id,op);
+  const generation=!resume&&pref.artReview==='auto'?reviewGeneration:null;
   if(t.mode==='chat')m.speaker=profileFor(t).name;
   m.state='running';m.error='';paint(t,false,true);
   try{
@@ -325,27 +363,35 @@ async function run(t,m,resume=false){
         if(!m.sources.length)throw Error('必应没有返回可用来源，请换个搜索词再试。');
         paint(t);
       }
-      const trace={};
-      const entries=m.task?.method==='chat'?[]:memoryEntries(t).map(x=>({...x}));
-      const filterDelta=memoryDelta();
-      const result=await phase(t,m,op,'chat',m.task?.method==='chat'?null:chatBody(t,trace),chunk=>{
-        if(op.stopped||m.requestPicture)return;
-        m.text+=filterDelta(chunk);
-        if(!op.frame)op.frame=setTimeout(()=>{op.frame=null;if(active.get(t.id)===op)paint(t);},75);
-      },trace);
-      recordUse(t,m.task,result.usage);
+      const entries=m.reviewId||m.galleryId||m.task?.method==='chat'?[]:memoryEntries(t).map(x=>({...x}));
+      op.catalog=galleryCatalog(t,m,op.gallery);
+      let result=await chatPhase(t,m,op,m.task?.method==='chat');
       if(op.stopped)return;
+      if(result.viewRefId){
+        if(resume||m.requestPicture||m.galleryId||!op.catalog.some(x=>x.id===result.viewRefId))
+          throw Error('未获准查看这张人设图，请在图库中重新选择。');
+        const item=chatGalleryItem(t,op.gallery,result.viewRefId);
+        m.galleryId=item.id;m.galleryLabel=item.label;
+        m.allowDrawing=false;m.text='';
+        op.catalog=[];
+        paint(t);
+        result=await chatPhase(t,m,op,false);
+        if(op.stopped)return;
+        if(result.viewRefId||result.drawPrompt)throw Error('本次查看已结束，没有收到看图回复。');
+      }
       if(m.search&&!m.lookupQuery)acceptSearch(m,result);
       const parsed=readMemoryReply(result.text||'');
       if(!m.allowDrawing||!result.drawPrompt){
         m.text=parsed.text;
         if(!m.text.trim())throw Error('本次没有收到回复正文，请重试。');
         m.state='done';
-        memoryCandidate(t,m,m.task.scope,entries,parsed.suggestion);
+        if(!m.reviewId&&!m.galleryId)memoryCandidate(t,m,m.task.scope,entries,parsed.suggestion);
+        reactToReply(t,m);
         return;
       }
       if(pref.drawing!==cfg||pref.chatDraw===false||!canDraw())throw Error('生图设置已变更，请检查后重试。');
-      m.drawing=drawingRequest(t,result.drawPrompt,cfg,style,cfg);
+      checkGallery(t,op.gallery);
+      m.drawing=drawingRequest(t,result.drawPrompt,cfg,style,cfg,'auto',t.messages[t.messages.length-2].text,result.drawRefId);
       if(!imageOnly(t.messages[t.messages.length-2].text))
         m.pendingCaption=(result.drawCaption||'').trim()||parsed.text.trim();
       m.text='';
@@ -353,11 +399,16 @@ async function run(t,m,resume=false){
       paint(t);
     }
     if(m.drawing){
-      const result=await phase(t,m,op,'generate',m.drawing);
+      const params=m.task?.method==='generate'?null:await drawingPayload(t,m.drawing);
+      if(op.stopped)return;
+      const result=await phase(t,m,op,'generate',params);
       recordUse(t,m.task,result.usage);
       if(!isDrawingFile(result.file))throw Error('未收到可用的图片。');
       if(op.stopped)await call('deleteGenerated',{file:result.file});
-      else {m.file=result.file;m.text=m.pendingCaption||'';m.state='done';}
+      else {
+        m.file=result.file;m.text=m.pendingCaption||'';m.state='done';
+        offerReview(t,m,generation);
+      }
     }else{
       if(!resume){
         const result=await computer('/jobs','POST',workBody(t));
@@ -393,7 +444,7 @@ async function stop(t){
   if(!op||op.stopped)return;
   if(t.mode==='chat'){
     op.stopped=true;
-    if(m.task)await call('cancel',{id:op.id,key:m.task.key});
+    if(m.task||op.id)await call('cancel',{id:op.id,key:m.task?.key});
   }else{
     if(!m.job){op.stopRequested=true;toast('收到任务编号后会停止');return;}
     const job=await computer('/jobs/'+m.job,'DELETE');
@@ -406,8 +457,12 @@ async function stop(t){
 async function send(retry=false,query=''){
   const t=current,prev=last(t),text=draft.value.trim()||query;
   if(active.has(t.id))return stop(t);
-  if(sending||loadingAttachment.has(t)||(!retry&&!text&&!hasAttachments(t)))return;
+  if(sending||loadingAttachment.has(t)||(!retry&&!text&&!hasAttachments(t)&&!stickerDrafts.has(t)))return;
   const search=!!query||(retry?!!prev?.search:wantsSearch(t,text));
+  if(!retry&&!search){
+    const sticker=requestedSticker(t,text);
+    if(validSticker(sticker))return localSticker(t,text,sticker);
+  }
   if(search&&!retry&&!query&&pref.lookupMode==='bing')return bingSheet();
   const intent=!retry&&!search&&chatDrawing(t,text);
   if(intent){
@@ -424,18 +479,31 @@ async function send(retry=false,query=''){
     return run(t,prev,true);
   }
   const m={role:'assistant',time:Date.now(),text:'',state:'running',search};
+  const review=retry?null:reviewForTurn(t,text,search,intent);
+  const pick=retry?null:galleryForTurn(t,text,search,intent);
+  if(pick){
+    m.galleryId=pick.item.id;m.galleryLabel=pick.item.label;
+    galleryDraft=null;
+  }
+  if(review){
+    m.reviewId=review.messageId;
+    reviewDraft=null;
+  }
   if(query||retry&&prev?.lookupQuery)m.lookupQuery=query||prev.lookupQuery;
   if(retry){
     if(!prev||prev.role!=='assistant'||prev.state==='done'&&!query)return;
+    if(!query&&(prev.reviewId||prev.reviewTextOnly||prev.galleryId))m.reviewTextOnly=true;
     if(prev.state==='done')t.messages.push({role:'user',text:'用必应核实：'+query,time:Date.now()});
     else t.messages.pop();
   }else{
     const attachments=attachmentDraft(t);
-    t.messages.push({role:'user',time:Date.now(),text,attachments,textOnly:textOnly.has(t)});
-    if(!t.title)t.title=text.slice(0,40)||attachments[0]?.name||'图片';
+    const sticker=stickerDrafts.get(t);
+    t.messages.push({role:'user',time:Date.now(),text,attachments,sticker,textOnly:textOnly.has(t)});
+    if(!t.title)t.title=text.slice(0,40)||attachments[0]?.name||(validSticker(sticker)?'表情 · '+stickerNames[sticker]:'图片');
+    stickerDrafts.delete(t);
     unsent.delete(t);textOnly.delete(t);searchOverride.delete(t);draft.value='';syncDraft();
   }
-  m.allowDrawing=!search&&allowArtTool(t,last(t));
+  m.allowDrawing=!review&&!pick&&!m.reviewTextOnly&&!search&&allowArtTool(t,last(t));
   m.requestPicture=m.allowDrawing&&(retry?!!prev?.requestPicture:!!intent);
   t.messages.push(m);
   if(t.mode==='work'){
@@ -444,9 +512,15 @@ async function send(retry=false,query=''){
     finally{sending=false;}
   }
   paint(t,true,true);
-  return run(t,m);
+  return run(t,m,false,review,pick);
 }
-function closeSheet(){modal='';veil.hidden=true;sheet.replaceChildren();sheet.className='';sheet.oninput=null;}
+function closeSheet(){
+  if(modal==='backup'){
+    if(backupBusy())return;
+    backupLeave();
+  }
+  modal='';veil.hidden=true;sheet.replaceChildren();sheet.className='';sheet.oninput=null;
+}
 function open(kind,title,content){
   modal=kind;
   veil.hidden=false;
@@ -500,11 +574,14 @@ async function saveRename(btn){
   if(btn.isConnected)return history(query?title:'',Number(scroll));
 }
 function settings(){
-  open('settings','设置',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.6.0</small></div>
+  open('settings','设置',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.7 预览版 5.2</small></div>
     ${row('ledger','notebook','白璃的小账本','用量与费用')}
     ${row('capabilities','settings-2','底层设定',pref.chatDraw===false?'自主画图已关闭':'自主画图已开启')}
     ${row('personas','message-circle-heart','聊天人设',isChat()?profileFor(current).name:profileById(pref.defaultPersona).name)}
+    ${isChat()?row('gallery','images','人设图库',profileFor(current).name+' · '+galleryItems(profileFor(current)).length+' 张'):''}
+    ${isChat()?row('stickers','smile','白璃表情包',stickerModes[stickerMode()]):''}
     ${isChat()?row('memory','book-heart','记忆本',current.shared===false?'仅此对话':'同人设共享'):''}
+    ${row('backup','folder-open','数据与备份','导出与恢复')}
     ${row('api','key-round','聊天 API',info.hasKey?'已设置':'未设置')}
     ${row('modelChat','sparkles','模型与推理',pref.model)}
     ${row('artConfig','image-plus','生图设置',pref.drawing.model)}
@@ -514,7 +591,7 @@ function settings(){
 }
 
 function aboutBaili(){
-  open('about','关于白璃',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.6.0</small></div>
+  open('about','关于白璃',`<div class="profile"><img src="avatar.webp" alt=""><b>白璃</b><small>1.7 预览版 5.2</small></div>
     <h3>免责声明</h3>
     <p>白璃是一款独立开发的「风味 ChatGPT」${isIPhone?'iPhone':'安卓'}客户端，界面与交互设计参考了 ChatGPT。白璃并非 OpenAI 官方产品，与 OpenAI 没有隶属、合作或授权关系。</p>
     <p>没有 ChatGPT 订阅也可以使用白璃。你可以自由选择兼容的 API 服务商，填写自己的接口地址、API Key 和模型名称。</p>
@@ -549,9 +626,12 @@ async function saveSettings(api){
     const key=$('#key').value.trim(),endpoint=$('#endpoint').value,stream=$('#stream').checked;
     const cacheRouting={on:true,off:false,auto:null}[$('#cacheRouting').value];
     if(!key&&!info.hasKey)return toast('请填写 API 密钥');
+    resetReview();
+    resetGallery();
     info=await call('saveApi',{base,key});
     Object.assign(pref,{endpoint,stream,cacheRouting});
   }
+  if(model!==pref.model){resetReview();resetGallery();}
   Object.assign(pref,{model,effort});remember();closeSheet();controls();paint();toast('已保存');
 }
 async function pairSheet(){
@@ -619,8 +699,21 @@ async function handle(btn){
     case 'generate':return generateDrawing();
     case 'redraw':return drawSheet(current.messages[i].drawing);
     case 'viewArt':return viewDrawing(i);
+    case 'reviewArt':{
+      const source=current.messages[i];
+      if(!reviewable(source)||source.messageId!==id)return toast('原消息不可用，请重新选择成图。');
+      return selectReview(current,source,true);
+    }
+    case 'removeReview':reviewDraft=null;updateControls();break;
+    case 'reviewText':return send(true);
+    case 'retryReview':return retryReview();
     case 'saveArtFile':await call('saveGenerated',{file:current.messages[i].file});toast('原图已保存');break;
     case 'attach':return attachmentSheet();
+    case 'stickers':return stickerSheet();
+    case 'stickerMode':return updateStickerMode(id);
+    case 'viewSticker':return viewSticker(Number(i));
+    case 'chooseSticker':return chooseSticker(Number(i));
+    case 'clearSticker':return chooseSticker(null);
     case 'capabilities':return capabilitySettings();
     case 'saveCapabilities':return saveCapabilities();
     case 'bing':return bingSheet(i);
@@ -643,6 +736,7 @@ async function handle(btn){
     case 'clearAttachments':unsent.delete(current);syncDraft();break;
     case 'zoom':return open('zoom','图片',photo(btn.src,'preview'));
     case 'settings':return settings();
+    case 'backup':return backupSheet();
     case 'about':return aboutBaili();
     case 'ledger':return openLedger(btn.dataset.scope||(!isChat()?'all':'here'));
     case 'ledgerMore':return moreEntries();
@@ -656,8 +750,10 @@ async function handle(btn){
     case 'saveModel':return saveSettings(false);
     case 'saveApi':return saveSettings(true);
     case 'clear':return confirmSheet('移除密钥？','聊天记录会保留。','clearNow');
-    case 'clearNow':info=await call('saveApi',{base:info.base,clear:true});closeSheet();paint();break;
+    case 'clearNow':resetReview();resetGallery();info=await call('saveApi',{base:info.base,clear:true});closeSheet();paint();break;
     case 'personas':return personas();
+    case 'gallery':return gallerySheet();
+    case 'removeGallery':galleryDraft=null;updateControls();break;
     case 'usePersona':return usePersona(id);
     case 'editPersona':return editPersona(id);
     case 'duplicatePersona':return editPersona(null,id);
@@ -704,6 +800,7 @@ feed.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.repeat&&e.target.matches('[data-act=webLink]'))e.target.click();
 });
 document.addEventListener('click',e=>{
+  if(modal==='backup'&&!veil.contains(e.target))return;
   if(e.target===veil)return closeSheet();
   const btn=e.target.closest('[data-act]');
   if(!btn||!current)return;
@@ -723,7 +820,7 @@ draft.addEventListener('input',()=>{
   draft.style.height='auto';draft.style.height=draft.scrollHeight+'px';updateControls();
 });
 draft.addEventListener('keydown',e=>{
-  if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&!active.has(current.id))send().catch(warn);
+  if(e.key==='Enter'&&e.ctrlKey&&!e.isComposing&&veil.hidden&&!active.has(current.id))send().catch(warn);
 });
 window.bailiBack=()=>{
   if(!veil.hidden)closeSheet();
@@ -731,8 +828,11 @@ window.bailiBack=()=>{
   else call('exit').catch(warn);
 };
 async function start(){
-  await openDB();
   try{info=await call('info');}catch(e){warn(e);}
+  const recovered=await backup.recover();
+  await openDB();
   await switchTo(pref.mode);
+  if(recovered?.summary)backupReport(recovered.summary);
+  else if(recovered?.message)toast(recovered.message);
 }
 start().catch(warn);

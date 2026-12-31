@@ -6,13 +6,13 @@ import java.io.StringReader;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Accumulates at most one drawing suggestion. Never dispatch a call from an intermediate event. */
+/** Accumulates one drawing or gallery tool call. Never dispatch an intermediate event. */
 final class DrawCall {
     private static final int MAX_ARGUMENTS = 32768;
     private final StringBuilder fragments = new StringBuilder();
-    private String itemId, callId, completeArgs;
+    private String toolName, itemId, callId, completeArgs;
     private int outputIndex = -1;
-    private boolean seen, named, invalid, completed, added, chat, legacy;
+    private boolean seen, invalid, completed, added, chat, legacy;
 
     boolean seen() { return seen; }
 
@@ -27,8 +27,9 @@ final class DrawCall {
         seen = true;
         chat = isChat;
         if (!source.isNull("name")) {
-            if (!"draw_image".equals(source.opt("name"))) invalid = true;
-            else named = true;
+            Object name = source.opt("name");
+            if (!"draw_image".equals(name) && !"view_reference".equals(name)) invalid = true;
+            else toolName = same(toolName, (String) name);
         }
     }
 
@@ -47,6 +48,7 @@ final class DrawCall {
     }
 
     private void choice(JSONObject response) {
+        if (seen && !chat) { invalid = true; return; }
         JSONArray choices = response.optJSONArray("choices");
         if (choices == null || choices.length() == 0) return; // final usage chunk
         JSONObject choice = choices.optJSONObject(0);
@@ -118,14 +120,24 @@ final class DrawCall {
     }
 
     private void response(JSONObject response, boolean event) {
-        if (response == null || !response.isNull("error") || !response.isNull("incomplete_details")
+        if (chat || response == null || !response.isNull("error") || !response.isNull("incomplete_details")
                 || !"completed".equals(response.optString("status", event ? "completed" : ""))) {
             invalid = true;
             return;
         }
         JSONArray items = response.optJSONArray("output");
-        if (items != null) for (int i=0; i<items.length(); i++)
-            responseItem(items.optJSONObject(i), i, false);
+        if (items != null) {
+            boolean containsCall = false;
+            for (int i=0; i<items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item != null && "function_call".equals(item.optString("type"))) {
+                    if (containsCall) invalid = true;
+                    containsCall = true;
+                }
+                responseItem(item, i, false);
+            }
+            if (seen && !containsCall) invalid = true;
+        }
         completed = true;
     }
 
@@ -168,15 +180,25 @@ final class DrawCall {
     }
 
     JSONObject result() {
-        if (!completed || !seen || !named || invalid) return null;
+        if (!completed || !seen || toolName == null || invalid || (!chat && completeArgs == null)) return null;
+        boolean view = "view_reference".equals(toolName);
         String raw = completeArgs == null ? fragments.toString() : completeArgs;
         // Read each name explicitly so duplicates cannot silently overwrite an earlier value.
         try (JsonReader reader = new JsonReader(new StringReader(raw))) {
-            String prompt = null, caption = null;
+            String prompt = null, caption = null, reference = null;
             reader.beginObject();
             while (reader.hasNext()) {
                 String name = reader.nextName();
-                if ("prompt".equals(name) && prompt == null && reader.peek() == JsonToken.STRING) {
+                if ("reference_id".equals(name) && reference == null) {
+                    if (!view && reader.peek() == JsonToken.NULL) {
+                        reader.nextNull();
+                        reference = ""; // Optional draw argument; a duplicate still fails.
+                    } else if (reader.peek() == JsonToken.STRING) {
+                        reference = reader.nextString();
+                        if (!reference.matches("[a-zA-Z0-9_-]{1,64}")) return null;
+                    } else return null;
+                } else if (view) return null;
+                else if ("prompt".equals(name) && prompt == null && reader.peek() == JsonToken.STRING) {
                     prompt = clean(reader.nextString(), 4000);
                     if (prompt == null || prompt.isEmpty()) return null;
                 } else if ("caption".equals(name) && caption == null) {
@@ -190,8 +212,11 @@ final class DrawCall {
                 } else return null;
             }
             reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT || prompt == null) return null;
+            if (reader.peek() != JsonToken.END_DOCUMENT) return null;
+            if (view) return reference == null ? null : new JSONObject().put("viewRefId", reference);
+            if (prompt == null) return null;
             JSONObject result = new JSONObject().put("drawPrompt", prompt);
+            if (reference != null && !reference.isEmpty()) result.put("drawRefId", reference);
             if (caption != null && !caption.isEmpty()) result.put("drawCaption", caption);
             return result;
         } catch (Exception malformed) { return null; }

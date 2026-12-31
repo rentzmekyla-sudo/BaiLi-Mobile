@@ -18,7 +18,7 @@
 .docButton small{margin-top:5px}
 .attachmentCount{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:12px;padding-left:3px}
 .attachmentCount button{min-height:32px;font-size:13px;color:var(--accent);padding:0 4px}
-.sentItems{display:flex;justify-content:end;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
+.sentItems{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%}
 .sentItems .thumb{width:80px;height:80px}
 .sentItems .docButton{width:222px}
 .docPreview pre{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:15px;line-height:1.6;padding:14px;user-select:text}

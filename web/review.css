@@ -1,0 +1,26 @@
+#reviewDraft,#galleryDraft{
+  display:flex;align-items:center;gap:10px;margin:0 1px 8px;
+  background:var(--wash);border-radius:16px;padding:7px 3px 7px 7px
+}
+#reviewDraft img,#galleryDraft img{width:48px;height:48px;object-fit:contain;background:var(--paper);border-radius:11px}
+#reviewDraft div,#galleryDraft div{min-width:0;flex:1}
+#reviewDraft strong,#galleryDraft strong{display:block;font-weight:600;font-size:14px;color:var(--accent);overflow-wrap:anywhere}
+#reviewDraft small,#galleryDraft small{display:block;overflow-wrap:anywhere;line-height:1.4;margin-top:2px}
+#reviewDraft .tool,#galleryDraft .tool{color:var(--sub);flex:none}
+#sheet #reviewHint{font-size:13px;line-height:1.65}
+.artTools:has([data-act=reviewArt]){gap:4px;margin-top:7px}
+.artTools:has([data-act=reviewArt]) button{padding:0 7px;gap:4px}
+.artTools [data-act=reviewArt],.zoom [data-act=reviewArt]{
+  background:var(--tint);color:var(--accent);border-radius:20px;overflow-wrap:anywhere
+}
+.artTools [data-act=reviewArt]{font-weight:600;max-width:100%}
+.zoom [data-act=reviewArt]{width:100%;margin-top:14px}
+.reviewStatus{display:flex;align-items:center;gap:5px;color:var(--accent);margin-bottom:6px}
+.reviewStatus svg{width:15px;height:15px}
+.reviewActions{display:flex;flex-wrap:wrap;gap:6px;margin-left:12px}
+.reviewActions button{border-radius:20px;background:var(--wash);font-size:14px;padding:0 10px}
+.reviewActions button:first-child{color:var(--accent);background:var(--tint)}
+@media(max-width:368px){
+  .artTools:has([data-act=reviewArt]) button{padding:0 6px}
+  .artTools:has([data-act=reviewArt]) button:not([data-act=reviewArt]) svg{display:none}
+}

@@ -103,6 +103,11 @@ final class BackgroundTasks {
         if (results == null) results = new TaskResults(context.getApplicationContext());
     }
 
+    static boolean busy() {
+        for (Job job : live.values()) if (job.packet == null) return true;
+        return false;
+    }
+
     private static void update(Context app) {
         int count = 0;
         String label = "";

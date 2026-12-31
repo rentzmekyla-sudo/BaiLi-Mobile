@@ -26,10 +26,12 @@ function call(method, params={}, delta, task) {
         }
         return;
       }
-      if(method==='chat'&&typeof window.Baili.callPart==='function'){
+      if(method==='chat'&&(params.expectedBase||typeof window.Baili.callPart==='function')){
         const body=JSON.stringify(params.body);
-        if(body.length>131072){
-          window.Baili.callPart(id,JSON.stringify({endpoint:params.endpoint,stream:!!params.body.stream,task}),false);
+        if(params.expectedBase&&body.length>32*1024*1024/3&&new TextEncoder().encode(body).length>32*1024*1024)
+          throw Error('编码后的消息超过 32 MB，请减少附件或分开发送。');
+        if(body.length>131072&&typeof window.Baili.callPart==='function'){
+          window.Baili.callPart(id,JSON.stringify({endpoint:params.endpoint,stream:!!params.body.stream,task,expectedBase:params.expectedBase}),false);
           for(let pos=0;pos<body.length;){
             let end=Math.min(pos+131072,body.length);
             const c=body.charCodeAt(end-1);
@@ -67,19 +69,51 @@ window.bailiReply = (id,result,error,delta)=>{
 const computer = (path,method='GET',body)=>call('request',{path,method,body});
 
 let db;
-async function openDB(){
-  db=await new Promise((resolve,reject)=>{
-    const req=indexedDB.open('baili',1);
-    req.onupgradeneeded=()=>{ req.result.createObjectStore('threads',{keyPath:'id'}); };
-    req.onsuccess=()=>resolve(req.result);
+function openDatabase(name,create=false){
+  return new Promise((resolve,reject)=>{
+    let created=false;
+    const req=indexedDB.open(name,2);
+    req.onupgradeneeded=e=>{
+      if(name!=='baili'&&!create){req.transaction.abort();return;}
+      created=e.oldVersion===0;
+      for(const table of ['threads','artRefs']){
+        if(!req.result.objectStoreNames.contains(table))req.result.createObjectStore(table,{keyPath:'id'});
+      }
+    };
+    req.onsuccess=()=>{
+      if(create&&!created){
+        req.result.close();
+        reject(Error('无法创建独立的恢复区，请重试。'));
+      }else resolve(req.result);
+    };
     req.onerror=()=>reject(req.error);
   });
+}
+async function openDB(){
+  db=await openDatabase(pref.backupSlot||'baili');
+}
+function ensureMessageIds(t){
+  const seen=new Set();
+  let changed=false;
+  for(const m of t.messages){
+    if(typeof m.messageId!=='string'||!m.messageId.trim()||seen.has(m.messageId)){
+      m.messageId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+      changed=true;
+    }
+    seen.add(m.messageId);
+  }
+  return changed;
 }
 function dbOp(method,arg){
   if(method==='getAll')return threadSummaries();
   return new Promise((resolve,reject)=>{
-    const tx=db.transaction('threads',method==='get'?'readonly':'readwrite');
-    const req=tx.objectStore('threads')[method](arg);
+    if(method==='put')ensureMessageIds(arg);
+    // Migrate one thread atomically, without changing its timestamp or list order.
+    const tx=db.transaction('threads','readwrite'),store=tx.objectStore('threads');
+    const req=store[method](arg);
+    if(method==='get')req.onsuccess=()=>{
+      if(req.result&&ensureMessageIds(req.result))store.put(req.result);
+    };
     tx.oncomplete=()=>resolve(req.result);
     tx.onabort=()=>reject(Error('本地记录未保存，请检查手机空间。'));
   });
@@ -106,13 +140,15 @@ function threadSummaries(usageOnly=false){
     tx.onabort=()=>reject(Error('无法读取历史记录。'));
   });
 }
-const defaults={model:'gpt-6.3-astra',endpoint:'responses',effort:'high',stream:true,memorySuggestions:true,mode:'chat',chat:null,work:null};
+const defaults={model:'gpt-6.3-astra',endpoint:'responses',effort:'high',stream:true,memorySuggestions:true,artReview:'manual',mode:'chat',chat:null,work:null};
 const pref=Object.assign({},defaults,JSON.parse(localStorage.getItem('prefs')||'{}'));
 const remember=()=>localStorage.setItem('prefs',JSON.stringify(pref));
 const baseURL='https://api.orange30.top/v1';
 const asDocument=a=>'\n\n【附件：'+a.name+'，以下为文件内容】\n'+a.text+'\n【附件结束】';
 function inputContent(m,list,responses){
   let text=m.text||'';
+  if(m.role==='user'&&validSticker(m.sticker))
+    text+=(text?'\n':'')+'[发了一个「'+stickerNames[m.sticker]+'」表情]';
   const parts=[];
   for(const a of list){
     if(a.text)text+=asDocument(a);
@@ -123,7 +159,7 @@ function inputContent(m,list,responses){
       parts.push(responses?{type:'input_file',...pdf}:{type:'file',file:pdf});
     }
   }
-  if(list.length&&!m.text)text='请阅读并分析所附材料。'+text;
+  if(list.length&&!m.text&&!validSticker(m.sticker))text='请阅读并分析所附材料。'+text;
   if(!parts.length)return text||'[先前发送的附件]';
   if(text)parts.unshift({type:responses?'input_text':'text',text});
   return parts;
@@ -176,14 +212,15 @@ function rememberRequest(t,trace){
   else previousRequests.delete(t);
   sentRequests.delete(trace);
 }
-function chatBody(t,trace={}){
+function chatBody(t,trace={},preview,catalog=[]){
   const responses=pref.endpoint==='responses';
   const turn=last(t)||{};
-  const intro=personaPrompt(t);
+  const intro=personaPrompt(t)+galleryPrompt(catalog);
   const history=[];
   let includedPicture=false;
   for(let i=t.messages.length-1;i>=0&&history.length<24;i--){
     const m=t.messages[i];
+    if(m.localSticker)continue;
     if(m.drawing){
       // Include the last picture's description, never raw image bytes or service settings.
       if(!turn.allowDrawing||includedPicture||m.role!=='assistant'||!m.drawing.prompt||history.length>22)continue;
@@ -194,7 +231,20 @@ function chatBody(t,trace={}){
       const caption=m.file&&m.text?'\n'+m.text:'';
       history.unshift({role:'user',text:owner.text,sourceIndex:i-1},{role:'assistant',text:'['+label+'，画面描述：'+description+']'+caption});
       includedPicture=true;
-    }else if(m.role==='user'||m.state==='done')history.unshift({...m,sourceIndex:i});
+    }else if(m.role==='user'||m.state==='done'){
+      const reply=t.messages[i+1];
+      if(m.role==='user'&&(reply?.reviewId||reply?.galleryId)&&reply!==turn&&reply.state!=='done')continue;
+      const item={...m,sourceIndex:i};
+      if(turn.reviewTextOnly||reply?.reviewTextOnly||turn.galleryId)item.attachments=[];
+      history.unshift(item);
+    }
+  }
+  if(turn.reviewId||turn.galleryId){
+    const request=history[history.length-1];
+    if(!preview||request?.role!=='user'||request.sourceIndex!==t.messages.length-2)throw Error('未找到本次看图的消息。');
+    const list=attachmentsOf(request),error=validateAttachment(t,list,preview);
+    if(error)throw Error('加上回看图后，'+error+'。请移除部分附件后重试。');
+    request.attachments=[...list,preview];
   }
   const input=[];
   let chars=0,count=0,size=0,docChars=0;
@@ -242,8 +292,9 @@ function chatBody(t,trace={}){
     if(pref.stream)body.stream_options={include_usage:true};
     if(pref.effort)body.reasoning_effort=pref.effort;
   }
-  requestTools(body,responses,turn);
-  compareRequest(t,trace,body,intro,input);
+  requestTools(body,responses,turn,catalog,defaultRef(profileFor(t))==='smart');
+  // The transient last message must not survive in the request comparison cache.
+  compareRequest(t,trace,body,intro,turn.reviewId||turn.galleryId?input.slice(0,-1):input);
   return {endpoint:pref.endpoint,body};
 }
 function workBody(t){

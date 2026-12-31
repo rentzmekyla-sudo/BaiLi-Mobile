@@ -85,7 +85,7 @@ function money(n,currency){
   return esc(unit)+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:n<0.01?6:4});
 }
 function quoteRow(record){
-  const amount=BailiPricing.quote(record,feeSettings());
+  const amount=record.estimate!==undefined?record.estimate:BailiPricing.quote(record,feeSettings());
   const actual=record.cost!=null;
   const currency=actual?record.currency:'USD';
   const label=amount==null?'未计价':(actual?'实报 ':'估算 ')+money(amount,currency);

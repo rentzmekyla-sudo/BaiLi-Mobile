@@ -83,11 +83,13 @@ function declinesArt(text){
 }
 function allowArtTool(t,request){
   return t.mode==='chat'&&pref.chatDraw!==false&&!!canDraw()
-    &&!request.textOnly&&!attachmentsOf(request).length&&!declinesArt(request.text);
+    &&!request.textOnly&&!validSticker(request.sticker)&&!stickerTopic(request.text)
+    &&!attachmentsOf(request).length&&!declinesArt(request.text);
 }
 const greetingName=/^(?:白璃|璃璃|小璃|龙龙|大肥龙)(?:[，,、！!：:~～呀啊\s]+|(?=给我|帮我|请|能不能|麻烦|画一|画个|画张))/;
 function chatDrawing(t,text){
-  if(!text||t.mode!=='chat'||hasAttachments(t)||textOnly.has(t)||pref.chatDraw===false||declinesArt(text))return false;
+  if(!text||t.mode!=='chat'||hasAttachments(t)||textOnly.has(t)||stickerDrafts.has(t)||
+     stickerTopic(text)||pref.chatDraw===false||declinesArt(text))return false;
   if(artCommand.test(text))return true;
   const followup=followupDrawing(t,text);
   if(followup)return followup;
@@ -140,7 +142,7 @@ function artConfig(back=false,initial=pref.drawing.profile){
       <div id="privateArt">
         <label>生图接口地址<input type="url" id="artBase" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://api.openai.com/v1" value="${esc(info.imageBase||'')}"></label>
         <label>生图 API 密钥<input type="password" id="artKey" autocomplete="off" placeholder="${info.hasImageKey?'已加密保存，留空沿用':'填写生图服务提供的密钥'}"></label>
-        <p>OpenAI Images · /images/generations</p>
+        <p>文生图用 /images/generations，带参考图用 /images/edits。</p>
       </div>
       ${artOptions(cfg)}
     </div>
@@ -150,11 +152,20 @@ function artConfig(back=false,initial=pref.drawing.profile){
       </label>
       <textarea id="artStyle" aria-label="画风提示词" rows="3" maxlength="500" placeholder="例如：水彩质感，柔和的晨光"></textarea>
       <label class="check"><input type="checkbox" id="chatDraw" ${pref.chatDraw!==false?'checked':''}>允许白璃自主画图</label>
+      <label class="artStyleRow">成图回看
+        <select id="artReview">
+          <option value="off">关闭</option>
+          <option value="manual">手动</option>
+          <option value="auto">自动一次</option>
+        </select>
+      </label>
+      <p id="reviewHint">手动点选成图，或在画完后自动选中最近一张。仅随下一条普通消息发送压缩图给聊天服务商，可能计费。发送前可以移除。</p>
     </div>
     ${cta('saveArt','check',back?'保存并返回画图':'保存设置')}
     ${info.hasImageKey?'<button id="artClear" class="danger" data-act="clearArt">移除独立生图密钥</button>':''}
     ${info.hasPicpiKey?'<button id="picpiClear" class="danger" data-act="clearPicpi">移除 PicPi 密钥</button>':''}`);
   $('#artName').dataset.back=back?'1':'';
+  $('#artReview').value=pref.artReview;
   const style=$('#artStyle'),preset=$('#stylePreset');
   style.dataset.custom=pref.artStyle.custom;
   preset.value=pref.artStyle.preset;
@@ -204,6 +215,7 @@ async function saveArtConfig(){
   const artStyle={preset:$('#stylePreset').value,custom:$('#artStyle').dataset.custom.trim()};
   if(artStyle.preset==='custom'&&!artStyle.custom)return toast('请填写画风，或选择「不添加画风」');
   const chatDraw=$('#chatDraw').checked;
+  const artReview=$('#artReview').value;
   let {custom,picpi}=pref.drawing;
   const pic=!$('#picpiPane').hidden;
   if(pic){
@@ -227,14 +239,15 @@ async function saveArtConfig(){
     }
   }
   const last=pref.drawing,lastStyle=styleText();
-  Object.assign(pref,{artStyle,chatDraw});
+  if(artReview!==pref.artReview)resetReview();
+  Object.assign(pref,{artStyle,chatDraw,artReview});
   pref.drawing=artProfile(pic?'picpi':customMode?'custom':'default',custom,picpi);
   // Let untouched draft options follow the new settings without losing one-off edits.
   for(const d of drawingDrafts.values()){
     for(const [key] of artFields)if(d[key]===last[key])d[key]=pref.drawing[key];
     if(d.style===lastStyle)d.style=styleText();
   }
-  remember();closeSheet();updateControls();
+  remember();closeSheet();paint(current,true);
   if(back)drawSheet();
   toast('已保存生图设置');
 }
@@ -246,20 +259,30 @@ function drawSheet(repeat){
     :drawingDrafts.get(current.id)||{...cfg,prompt:draft.value.trim(),style:styleText()};
   const style=d.style||styleText();
   open('draw','画图',`
+    <div class="refForm">
     ${row('artConfig','sparkles',cfg.profile==='picpi'?'PicPi':cfg.profile==='default'?'白璃默认':'我的配置',cfg.model)}
-    <label>画面描述<textarea id="artPrompt" rows="4" maxlength="4000" placeholder="想画什么？比如：冬日傍晚，窗外飘着雪。">${esc(d.prompt)}</textarea></label>
-    <div class="artOnce">本次生成</div>
+    <label>画面描述<textarea id="artPrompt" rows="3" maxlength="4000" placeholder="想画什么？比如：冬日傍晚，窗外飘着雪。">${esc(d.prompt)}</textarea></label>
+    <div id="drawRefs" class="refPicker"></div>
+    <details class="refOptions"${artFields.some(([key])=>d[key])?' open':''}><summary>画幅、画质与输出格式</summary>
     ${artOptions(d)}
+    </details>
     ${style?`<label class="check artStyleToggle"><input type="checkbox" id="artUseStyle" ${d.style?'checked':''}>添加画风提示词</label>
       <p id="artStyleHint">${esc(style)}</p>`:''}
+    </div>
     ${canDraw()?cta('generate','image-plus','生成一张'):cta('artConfig','key-round','配置生图接口')}`);
+  const refs=$('#drawRefs'),owner=profileFor(current);
   const update=()=>{
     const enabled=!!$('#artUseStyle')?.checked;
     if(style)$('#artStyleHint').hidden=!enabled;
-    drawingDrafts.set(current.id,{prompt:$('#artPrompt').value,...readArtOptions(),style:enabled?style:''});
+    const prompt=$('#artPrompt').value,refChoice=refs.refs.choice;
+    const selected=forPortrait(owner,prompt,refChoice);
+    refs.querySelector('.refHead span').textContent=selected?'已选 · '+selected.label:'仅文字';
+    refs.querySelector('.refHelp').textContent=selected?'生成时会将这张图发给生图服务。':
+      refChoice==='auto'?'按人设设置自动选图，也可以点选一张。':'本次只按文字生成。';
+    drawingDrafts.set(current.id,{prompt,...readArtOptions(),style:enabled?style:'',refChoice});
   };
+  referencePicker(refs,owner,false,d.refChoice||d.refId||'auto',update);
   sheet.oninput=()=>{if(modal==='draw')update();};
-  update();
 }
 
 async function generateDrawing(){
@@ -269,11 +292,16 @@ async function generateDrawing(){
   const prompt=$('#artPrompt').value.trim();
   if(!prompt)return toast('请先写下想画的内容');
   const style=$('#artUseStyle')?.checked?$('#artStyleHint').textContent:'';
-  return submitDrawing(prompt,readArtOptions(),style);
+  return submitDrawing(prompt,readArtOptions(),style,false,$('#drawRefs').refs.choice);
 }
-function drawingRequest(t,prompt,options,style,cfg=pref.drawing){
+function drawingRequest(t,prompt,options,style,cfg=pref.drawing,choice='auto',request=prompt,modelChoice){
   const {model,useChat}=cfg;
   const drawing={prompt:pictureDescription(t,prompt),model,useChat};
+  const ref=forPortrait(profileFor(t),prompt,choice,request,modelChoice);
+  if(ref){
+    drawing.refId=ref.id;
+    drawing.refLabel=ref.label;
+  }else drawing.refChoice='none';
   if(cfg.profile==='picpi')drawing.provider='picpi';
   if(style||prompt!==drawing.prompt)drawing.description=prompt;
   if(style){
@@ -283,11 +311,11 @@ function drawingRequest(t,prompt,options,style,cfg=pref.drawing){
   for(const [key] of artFields)if(options[key])drawing[key]=options[key];
   return drawing;
 }
-async function submitDrawing(prompt,options,style,fromChat=false){
+async function submitDrawing(prompt,options,style,fromChat=false,choice='auto'){
   const t=current;
   if(prompt.length>4000)return toast('画面描述请控制在 4000 字以内');
   if(artConflict(options))return toast(artConflictText);
-  const drawing=drawingRequest(t,prompt,options,style);
+  const drawing=drawingRequest(t,prompt,options,style,pref.drawing,choice);
   const time=Date.now();
   const m={role:'assistant',drawing,time,state:'running',text:''};
   const original=fromChat?draft.value.trim():prompt;
@@ -305,17 +333,20 @@ async function submitDrawing(prompt,options,style,fromChat=false){
 function drawingHTML(m,i){
   const ready=isDrawingFile(m.file);
   const auth=!ready&&/\b(401|403)\b/.test(m.error||'');
-  return `<small class="artMeta">${icon('image-plus')}${esc(m.drawing.model)}${m.drawing.size?' · '+esc(m.drawing.size.replace('x',' × ')):''}</small>
+  return `<small class="artMeta">${icon('image-plus')}${esc(m.drawing.model)}${m.drawing.size?' · '+esc(m.drawing.size.replace('x',' × ')):''}${m.drawing.refLabel?' · 参考 '+esc(m.drawing.refLabel):''}</small>
   ${ready?`<button class="artThumb" data-i="${i}" data-act="viewArt" title="查看原图"><img src="/generated/${m.file}" alt="生成的图片"></button>`:''}
-  ${ready&&m.text?`<div class="prose artCaption">${md.render(m.text)}</div>`:''}
+  ${m.omittedFile?'<small class="reviewStatus">备份未包含原图</small><p>'+esc(m.drawing.description||m.drawing.prompt)+'</p>':''}
+  ${(ready||m.omittedFile)&&m.text?`<div class="prose artCaption">${md.render(m.text)}</div>`:''}
   ${m.state!=='running'?`<div class="artTools">
+    ${reviewButton(m,i)}
     ${ready?`<button data-act="saveArtFile" data-i="${i}">${icon('download')}保存原图</button>`:''}
     ${auth?`<button data-act="fixArt" data-i="${i}">${icon('key-round')}设置 PicPi</button>`:''}
-    <button data-act="redraw" data-i="${i}">${icon('rotate-ccw')}${ready?'再画一张':'编辑重试'}</button></div>`:''}`;
+    <button data-act="redraw" data-i="${i}">${icon('rotate-ccw')}${ready?'再画一张':m.omittedFile?'查看提示词':'编辑重试'}</button></div>`:''}`;
 }
 function viewDrawing(i){
   const m=current.messages[i];
   if(!isDrawingFile(m.file))return;
   open('zoom','图片',`<img src="/generated/${m.file}" class="preview" alt="生成的图片">
+    ${reviewButton(m,i)}
     <button class="primary" data-act="saveArtFile" data-i="${i}">${icon('download')}保存原图</button>`);
 }

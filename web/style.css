@@ -10,7 +10,7 @@ svg{display:block;width:20px;height:20px;flex:none}
 .tool{padding:0;min-width:44px;height:44px;border-radius:50%;flex:none}
 .tool svg{width:22px;height:22px}
 #shell{margin:auto;display:flex;flex-direction:column;height:100%;background:linear-gradient(160deg,var(--sky) 0%,var(--paper) 39%,var(--paper) 60%,var(--warm) 145%)}
-header,footer,#feed{width:min(100%,790px);margin:0 auto}
+header,footer,#feed{width:100%;max-width:790px;margin:0 auto}
 header{padding:calc(env(safe-area-inset-top) + 10px) 12px 9px;display:grid;align-items:center;grid-template-columns:minmax(44px,1fr) auto minmax(max-content,1fr);flex:none}
 header>.tool{justify-self:start}
 #newThread,.historyNew{color:var(--accent);font-size:14px;gap:4px;font-weight:600;white-space:nowrap}
@@ -84,7 +84,9 @@ input:focus,select:focus,textarea:focus{outline:solid 1px var(--accent)}
 #attachment:not(:empty){display:flex;align-items:start;margin:0 6px 6px}
 .thumb{width:62px;height:62px;object-fit:cover;border-radius:8px}
 article{margin-bottom:23px}
-.mine{display:flex;flex-direction:column;align-items:end;gap:7px}
+.mine{display:flex;flex-direction:column;align-items:flex-end;gap:7px}
+/* Keep outgoing items on the right even on older Android WebViews. */
+article.mine>*{margin-left:auto}
 .bubble{white-space:pre-wrap;max-width:89%;background:var(--tint);border-radius:19px 19px 4px 19px;padding:11px 16px;line-height:1.65}
 .bubble:empty,.prose:empty{display:none}
 .photo{max-width:74%;max-height:290px;object-fit:contain;border-radius:10px}

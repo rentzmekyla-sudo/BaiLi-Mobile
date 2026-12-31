@@ -1,0 +1,28 @@
+.pickGrid.withStickers{grid-template-columns:repeat(4,minmax(0,1fr))}
+.withStickers button:last-child span{background:#fff0df;color:#ab5e19}
+.stickerSetting,.stickerFoot,#stickerDraft{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.stickerSetting{font-size:14px}
+.stickerSetting [role=group]{display:flex;background:var(--wash);border-radius:22px;padding:3px}
+.stickerSetting button{font-size:14px;min-width:46px;min-height:38px;padding:0 10px;border-radius:19px;color:var(--sub)}
+.stickerSetting button[aria-pressed=true]{background:var(--paper);box-shadow:0 1px 6px #4b46731a;color:var(--accent);font-weight:600}
+#sheet #stickerHint{font-size:13px;margin:8px 0 16px}
+.stickerGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.stickerGrid button{padding:5px 3px 6px;flex-direction:column;gap:3px;border-radius:14px;font-size:13px;min-width:0;background:var(--wash)}
+.stickerGrid img{display:block;width:100%;aspect-ratio:1;object-fit:contain}
+.stickerGrid button[aria-pressed=true]{background:var(--tint);box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--accent)}
+#sheet .stickerCredit{text-align:center;font-size:12px;margin:14px 0 0}
+.stickerInChat{display:block;padding:0;width:min(132px,38vw);aspect-ratio:1;min-height:0}
+.stickerInChat img{display:block;width:100%;height:100%;object-fit:contain}
+.theirs .prose:not(:empty)+.stickerInChat{margin-top:7px}
+.stickerLarge{display:block;margin:4px auto 12px;width:min(268px,70vw);height:min(268px,44vh);object-fit:contain}
+.stickerPreview p{text-align:center}
+.stickerFoot button{white-space:nowrap;color:var(--accent);padding-inline:7px;font-size:14px}
+#sheet .stickerFoot .primary{width:auto;flex:1;color:white;margin:0}
+#stickerDraft{padding:0 4px 8px;margin:0 3px 6px;border-bottom:1px solid var(--edge)}
+#stickerDraft button{padding:0;color:var(--sub);font-size:14px}
+#stickerDraft img{width:62px;height:60px;object-fit:contain}
+@media(max-width:360px){
+  #sheet.stickers{padding-inline:14px}
+  .stickerSetting button{min-width:43px;padding-inline:6px}
+  .stickerGrid{gap:6px}
+}

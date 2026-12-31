@@ -19,7 +19,7 @@ function personaPrompt(t){
   if(t.personaId&&t.personaId!==p.id)throw Error('未找到这段对话的人设，请新建对话。');
   let text=p.id==='baili'?bailiText:'你叫'+p.name+'。\n'+p.prompt;
   text+='\n你在手机聊天模式，不能操作电脑。'+capabilityPrompt();
-  if(pref.memorySuggestions!==false)text+='\n'+memoryHint();
+  if(pref.memorySuggestions!==false&&!last(t)?.reviewId&&!last(t)?.galleryId)text+='\n'+memoryHint();
   const notes=t.shared===false?t.privateNotes:p.notes;
   if(notes&&notes.trim())text+='\n用户手动记录的偏好与记忆：\n'+notes;
   const saved=memoryEntries(t);
@@ -58,24 +58,32 @@ function editPersona(id,sourceId){
   const text=p?(p.id==='baili'?bailiText:p.prompt):'';
   const data=`data-id="${id||''}"`;
   open('editPersona',fixed?'白璃默认人设':existing?'编辑人设':'新建人设',`
+    <div class="refForm">
     <label>名字<input id="personName" maxlength="24" value="${esc(name)}" placeholder="给这个人设起个名字" ${fixed?'readonly':''}></label>
     <label>人设提示词<textarea id="personText" rows="7" maxlength="8000" placeholder="性格、说话习惯、如何称呼你…" ${fixed?'readonly':''}>${esc(text)}</textarea></label>
     ${existing?`<button class="clone" data-act="duplicatePersona" ${data}>${icon('copy')}复制为自定义人设</button>`:''}
+    <div id="portraitRefs" class="refPicker"></div>
     <label class="check"><input type="checkbox" id="shareNew" ${(!p||p.shareNew)?'checked':''}>新对话默认共享此人设的记忆</label>
     <label class="check"><input type="checkbox" id="defaultRole" ${id===pref.defaultPersona?'checked disabled':''}>设为默认人设</label>
-    <button class="primary" data-act="savePersona" ${data}>${icon('check')}${existing?'保存设置':'创建并使用'}</button>
-    ${existing&&!fixed?`<button class="danger" data-act="removePersona" ${data}>删除人设</button>`:''}`);
+    ${existing&&!fixed?`<button class="danger" data-act="removePersona" ${data}>删除人设</button>`:''}
+    </div>
+    <button class="primary" data-act="savePersona" ${data}>${icon('check')}${existing?'保存设置':'创建并使用'}</button>`);
+  const owner=existing?p:null;
+  referencePicker($('#portraitRefs'),owner,true,defaultRef(owner));
 }
 async function savePersona(id){
   const name=$('#personName').value.trim(),prompt=$('#personText').value.trim();
   if(!name||!prompt)return toast('请填写名字和人设提示词');
   if(pref.personas.some(p=>p.id!==id&&p.name===name))return toast('已有同名人设，请换个名字');
+  const root=$('#portraitRefs'),refs=root.refs;
+  if(refs.busy)return toast('请等参考图读取完成');
   const p=id?profileById(id):{id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,8),notes:''};
-  if(p.id!=='baili')Object.assign(p,{name,prompt});
-  p.shareNew=$('#shareNew').checked;
-  if(!id)pref.personas.push(p);
-  if($('#defaultRole').checked)pref.defaultPersona=p.id;
-  remember();
+  const shareNew=$('#shareNew').checked,makeDefault=$('#defaultRole').checked;
+  refs.busy=true;
+  try{
+    await saveGallery(p,refs.items,refs.choice,p.galleryView!==false,refs.added,
+      {shareNew,makeDefault,...(p.id==='baili'?{}:{name,prompt})});
+  }finally{refs.busy=false;}
   if(!id)return usePersona(p.id);
   controls();paint(current,true);personas();toast('已保存人设');
 }
@@ -88,12 +96,14 @@ async function deletePersona(id){
   if((await dbOp('getAll')).some(t=>t.personaId===id)){
     personas();return toast('此人设还有聊天记录，请先处理相关对话。');
   }
+  const removed=galleryItems(pref.personas.find(p=>p.id===id)).filter(r=>!builtinRef(r.id));
   pref.personas=pref.personas.filter(p=>p.id!==id);
   if(pref.defaultPersona===id)pref.defaultPersona='baili';
   if(pref.lastPersona===id)pref.lastPersona='baili';
   if(cache.get(pref.chat)?.personaId===id)pref.chat=null;
   if(current.personaId===id)await switchTo('chat',null,true);
   remember();personas();
+  if(removed.length)await refStore(null,[],removed.map(r=>r.id));
 }
 
 function memory(){

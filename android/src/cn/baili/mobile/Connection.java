@@ -82,7 +82,8 @@ final class Connection {
         net.setUseCaches(false);
         net.setInstanceFollowRedirects(false);
         net.setConnectTimeout(pc ? 8000 : 20000);
-        boolean drawing = path.equals("/images/generations");
+        boolean editing = path.equals("/images/edits");
+        boolean drawing = editing || path.equals("/images/generations");
         boolean account = path.equals("/usage");
         net.setReadTimeout(pc ? 45000 : account ? 15000 : drawing ? 600000 : 240000);
         net.setRequestMethod(method);
@@ -103,9 +104,10 @@ final class Connection {
         }
         if (!token.isEmpty()) net.setRequestProperty("Authorization", "Bearer " + token);
         if (payload != null || upload != null) {
-            byte[] body = upload == null ? payload.toString().getBytes(StandardCharsets.UTF_8) : null;
+            ImageEdit edit = editing ? new ImageEdit(payload) : null;
+            byte[] body = edit != null ? edit.body : upload == null ? payload.toString().getBytes(StandardCharsets.UTF_8) : null;
             boolean stream = upload != null ? upload.stream : payload.optBoolean("stream");
-            net.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            net.setRequestProperty("Content-Type", edit != null ? edit.type : "application/json; charset=utf-8");
             net.setRequestProperty("Accept", stream ? "text/event-stream" : "application/json");
             net.setDoOutput(true);
             net.setFixedLengthStreamingMode(upload != null ? upload.length() : body.length);
@@ -139,6 +141,9 @@ final class Connection {
             throw new ClientProblem((Vault.PICPI.equals(base) ? "PicPi" : "生图服务") +
                     "拒绝了请求（" + status + "），请核对生图密钥和模型权限。");
         if (status == 429) throw new ClientProblem("请求太频繁或额度不足，请稍后重试。");
+        if (editing && (status == 400 || status == 404 || status == 405 || status == 413 ||
+                status == 415 || status == 422 || status == 501))
+            throw new ClientProblem("带参考图的请求未被接受（" + status + "）。请检查模型、参数和图片编辑接口，或在「编辑重试」中选「不用」再生成。");
         if (status == 404) throw new ClientProblem("找不到接口或模型，请核对地址和模型名称。");
         if (status == 502 || status == 503 || status == 504) {
             String request = net.getHeaderField("X-Request-Id");
@@ -176,6 +181,9 @@ final class Connection {
         JSONObject api;
         try { api = vault.get("api"); }
         catch (IOException local) { throw new ClientProblem("手机无法读取聊天设置，请重新保存聊天密钥。"); }
+        String expectedBase = upload != null ? upload.expectedBase : params.optString("expectedBase", null);
+        if (expectedBase != null && !expectedBase.equals(api.optString("base")))
+            throw new ClientProblem("聊天服务地址已变更，请重新选择要回看的图片。");
         if (api.optString("key").isEmpty()) throw new ClientProblem("先在设置中填入 API 密钥。");
         boolean reading = false;
         try {
@@ -228,7 +236,10 @@ final class Connection {
         if ("jpeg".equalsIgnoreCase(body.optString("output_format"))
                 && "transparent".equalsIgnoreCase(body.optString("background")))
             throw new ClientProblem("JPEG 不支持透明背景，请改用 PNG 或 WebP，或选择不透明背景。");
-        HttpsURLConnection net = open(api.getString("base"), "/images/generations", null, "POST", key, body);
+        boolean editing = params.has("referenceData");
+        if (editing) body.put("referenceData", params.getString("referenceData"));
+        HttpsURLConnection net = open(api.getString("base"), editing ? "/images/edits" : "/images/generations",
+                null, "POST", key, body);
         JSONObject item;
         Usage usage = new Usage();
         try {
@@ -236,7 +247,8 @@ final class Connection {
             item = response.getJSONArray("data").getJSONObject(0);
             usage.accept(response);
         } catch (org.json.JSONException malformed) {
-            throw new ClientProblem("服务没有返回图片，请核对生图模型和接口是否支持文生图。");
+            throw new ClientProblem(editing ? "服务没有返回图片，请确认当前模型支持参考图。"
+                    : "服务没有返回图片，请核对生图模型和接口是否支持文生图。");
         } finally { close(); }
         if (cancelled) throw new ClientProblem("已取消");
         String data = item.optString("b64_json");

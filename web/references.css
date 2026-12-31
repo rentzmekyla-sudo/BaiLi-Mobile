@@ -1,0 +1,23 @@
+.refPicker{margin:14px 0 10px}
+.refHead,.refActions{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+.refHead span{color:var(--accent);font-size:13px}
+.refGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:9px}
+.refGrid button{position:relative;display:flex;flex-direction:column;gap:3px;padding:5px 3px 4px;background:var(--wash);border:1.5px solid transparent;border-radius:13px;font-size:13px;color:var(--sub)}
+.refGrid button[aria-pressed=true]{color:var(--accent);font-weight:650;border-color:var(--accent);background:var(--tint)}
+.refGrid button[aria-pressed=true]::after{content:"✓";position:absolute;top:5px;right:5px;color:var(--paper);background:var(--accent);border-radius:50%;font-size:12px;line-height:17px;width:17px}
+.refGrid img,.refGrid i{height:58px;width:100%;display:flex;align-items:center;justify-content:center;object-fit:contain;min-width:0;border-radius:8px}
+.refGrid img{background:#fff}
+.refGrid svg{height:24px;width:24px}
+.refActions button{padding:0 2px;color:var(--accent);font-size:14px}
+.refActions button.refRemove{color:var(--danger)}
+.refActions svg{width:17px;height:17px}
+#sheet p.refHelp{font-size:13px;margin:6px 0 10px}
+#sheet .refActions+.refHelp{margin-top:0}
+#sheet.draw,#sheet.editPersona{display:flex;flex-direction:column;overflow:hidden;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+#sheet .refForm+.primary{flex:none;margin-top:12px}
+.refForm{overflow-y:auto;overscroll-behavior:contain;margin-inline:-4px;padding-inline:4px;min-height:0}
+.refOptions{border-block:1px solid var(--edge);color:var(--ink);margin-bottom:6px}
+.refOptions summary{color:var(--accent);font-weight:600}
+.editPersona #personText{max-height:120px}
+.editPersona .heading,.draw .heading{flex:none;padding-block:9px}
+@media(min-width:490px){.refGrid{grid-template-columns:repeat(auto-fit,minmax(70px,1fr))}}

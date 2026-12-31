@@ -12,16 +12,22 @@ final class ChatUpload implements AutoCloseable {
     static final int LIMIT = 32 * 1024 * 1024;
     final String endpoint;
     final boolean stream;
+    final String expectedBase; // Bridge metadata, never part of the uploaded JSON.
     private final File path;
     private final RandomAccessFile file;
     private int size;
     private volatile boolean ready;
 
     ChatUpload(File cache, String endpoint, boolean stream) throws Exception {
+        this(cache, endpoint, stream, null);
+    }
+
+    ChatUpload(File cache, String endpoint, boolean stream, String expectedBase) throws Exception {
         if (!"responses".equals(endpoint) && !"chat/completions".equals(endpoint))
             throw new ClientProblem("请检查接口类型。");
         this.endpoint = endpoint;
         this.stream = stream;
+        this.expectedBase = expectedBase;
         path = File.createTempFile("chat-", ".tmp", cache);
         try {
             file = new RandomAccessFile(path, "rw");

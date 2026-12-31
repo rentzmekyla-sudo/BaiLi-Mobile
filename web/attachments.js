@@ -51,10 +51,11 @@ function attachmentSheet(){
   const choice=(act,symbol,label,disabled=false)=>`<button data-act="${act}" ${disabled?'disabled':''}>
     <span>${icon(symbol)}</span>${label}</button>`;
   const full=!isChat()&&list.some(pictures);
-  open('attach','添加附件',`<div class="pickGrid">
+  open('attach',isChat()?'添加':'添加附件',`<div class="pickGrid${isChat()?' withStickers':''}">
     ${choice('camera','camera','拍照',full)}
     ${choice('image','images','相册',full)}
     ${choice('document','folder-open','文件')}
+    ${isChat()?choice('stickers','smile','表情包'):''}
   </div><p>${isChat()?'照片、PDF、Word、Excel、PPT、文本和代码':'1 张照片，文档提取文字发送 · PDF 请用聊天模式'}</p>
     <small>${list.length} / 20 项 · 合计 20 MB 以内 · 单个文档 ≤ 6 MB</small>`);
 }
